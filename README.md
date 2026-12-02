@@ -30,7 +30,7 @@ so 2x playback or several tabs earn nothing extra.
 
 ### Comic sites
 
-Sites in the rules file's `comics.domains` (currently `multporn.net`) count without any video:
+Sites in the rules file's `comics.domains` count without any video:
 
 - Time counts only while the user has **scrolled within the last 30 s** (`comics.activitySeconds`).
   Opening a page counts as activity, so the first 30 s of a new page count before any scroll.
