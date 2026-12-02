@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Comic scroll rule test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; } #tall { height: 5000px; }</style>
+</head>
+<body>
+  <h1>Comic scroll rule test</h1>
+  <p>Runs the real content script on a fake comic page with a 2 s activity window (30 s in the extension).
+     Serve with test/serve.ps1 and open http://localhost:8765/test/comic-scroll-test.html. Takes ~8 s.</p>
+  <pre id="out">running…</pre>
+  <div id="tall"><span>Tags:</span> <a href="#">comic tag</a></div>
+  <script>
+    window.ticks = [];
+    window.chrome = { runtime: { sendMessage: async (m) => {
+      if (m.type === "classify") return { kind: "comic", rule: "comic site test", multiplier: 0.5, activitySeconds: 2, tagLabels: [], siteTagSelectors: {} };
+      if (m.type === "tick") ticks.push({ at: Date.now(), depth: m.scrollDepth, key: m.videoKey, tags: m.tags });
+      return null;
+    } } };
+  </script>
+  <script src="../extension/lib/core.js"></script>
+  <script src="../extension/content.js"></script>
+  <script>
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      const count = () => ticks.length;
+      await sleep(2100);
+      const afterOpen = count();          // page open counts as activity: ~1-2 ticks
+      await sleep(2500);
+      const idle = count() - afterOpen;   // no scroll for > 2 s: should be 0
+      window.scrollTo(0, 2500);
+      // Browsers fire "scroll" on the next rendered frame; a hidden test pane
+      // never renders, so send the same event ourselves.
+      document.dispatchEvent(new Event("scroll"));
+      await sleep(1600);
+      const afterScroll = count() - afterOpen - idle; // scrolled: ticks resume
+      const last = ticks[ticks.length - 1] || {};
+      const res = { afterOpen, idleTicks: idle, afterScroll, depth: last.depth && +last.depth.toFixed(2), key: last.key, tags: last.tags };
+      const pass = afterOpen >= 1 && idle === 0 && afterScroll >= 1 && last.depth > 0.5;
+      document.getElementById("out").textContent = (pass ? "PASS " : "FAIL ") + JSON.stringify(res);
+      document.title = pass ? "PASS" : "FAIL";
+    })();
+  </script>
+</body>
+</html>

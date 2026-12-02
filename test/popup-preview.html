@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>GBuddy popup preview</title></head>
+<body>
+<script>
+  // Renders the real popup with fake data and a stubbed chrome API.
+  // Serve with test/serve.ps1 and open http://localhost:8765/test/popup-preview.html
+  (async () => {
+    const html = await (await fetch("/extension/popup/popup.html")).text();
+    const stub = `<base href="/extension/popup/"><script>
+      const now = Date.now();
+      const fake = {
+        profile: { xp: 5230, displayName: "TestUser", ageConfirmed: true },
+        progress: { level: 11, floor: 5000, next: 6050, fraction: 0.22 },
+        today: { seconds: 2900, xp: 310 },
+        streak: 3, multiplier: 1.2,
+        session: { startedAt: now - 600000, lastPlaybackAt: now - 5000, seconds: 540, xp: 62, videoCount: 3, comicCount: 1,
+          top: [{ term: "tag one", count: 3 }, { term: "tag two", count: 2 }, { term: "keyword", count: 1 }] },
+        page: { host: "example-comics.com", pageKey: "example-comics.com/comics/x", kind: "comic", rule: "comic site example-comics.com", multiplier: 0.5, activitySeconds: 30, lastMatch: null },
+        summaries: [
+          { id: "1", endedAt: now - 3600e3, reason: "button", seconds: 48 * 60, xp: 2880, videoCount: 6,
+            top: [{ term: "tag one" }, { term: "tag two" }, { term: "tag three" }],
+            advanced: { top: [
+              { title: "A fairly long example video title that goes on", url: "https://example-tube.com/v/1", host: "example-tube.com", seconds: 1260, replay: { from: 255, to: 270, count: 3 } },
+              { title: "Second example", url: "https://example-cams.com/room", host: "example-cams.com", seconds: 840, replay: null },
+              { title: "", url: "https://example-tube.com/v/3", host: "example-tube.com", seconds: 300, replay: { from: 10, to: 25, count: 2 } },
+            ], topComic: { title: "Example comic", url: "https://example-comics.com/comics/example", host: "example-comics.com", seconds: 840 } },
+            comicCount: 2 },
+          { endedAt: now - 86400e3, reason: "idle", seconds: 400, xp: 40, videoCount: 1, top: [] },
+        ],
+        rulesVersion: 1,
+      };
+      window.sentMessages = [];
+      window.chrome = { runtime: { sendMessage: async (m) => {
+        sentMessages.push(m);
+        if (m.type === "setAdvanced") {
+          if (m.on && m.accepted !== true) return { error: "Advanced stats disclaimer not accepted" };
+          fake.profile.advancedStats = !!m.on;
+        }
+        return fake;
+      } } };
+    <\/script>`;
+    document.open();
+    document.write(html.replace("<head>", "<head>" + stub));
+    document.close();
+  })();
+</script>
+</body>
+</html>

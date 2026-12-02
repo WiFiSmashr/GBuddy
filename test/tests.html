@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GBuddy logic tests</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 20px; background: #fff; color: #111; }
+    .pass { color: #15803d; } .fail { color: #b91c1c; font-weight: 600; }
+    pre { white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>GBuddy logic tests</h1>
+  <p>Open this file in Chrome. It checks the shared logic in <code>extension/lib/core.js</code>
+     and that the extension scripts load against a stubbed <code>chrome</code> API.</p>
+  <div id="out"></div>
+
+  <script>
+    // Stub chrome.* and importScripts so background.js / content.js can be parsed and run top-level.
+    const noop = () => {};
+    const deep = () => new Proxy(function () {}, {
+      get: (t, k) => (k === "then" ? undefined : deep()),
+      apply: () => deep(),
+    });
+    window.chrome = deep();
+    window.importScripts = noop;
+    window.__loadErrors = [];
+    window.addEventListener("error", (e) => window.__loadErrors.push(e.filename + ": " + e.message));
+  </script>
+  <script src="../extension/lib/core.js"></script>
+  <script src="../extension/background.js"></script>
+  <script src="../extension/content.js"></script>
+
+  <script>
+    const results = [];
+    function t(name, fn) {
+      try { fn(); results.push([true, name]); }
+      catch (e) { results.push([false, name + " — " + e.message]); }
+    }
+    function eq(a, b) {
+      const sa = JSON.stringify(a), sb = JSON.stringify(b);
+      if (sa !== sb) throw new Error("expected " + sb + ", got " + sa);
+    }
+    const near = (a, b) => { if (Math.abs(a - b) > 1e-9) throw new Error("expected " + b + ", got " + a); };
+
+    t("core.js loaded", () => { if (typeof GB === "undefined") throw new Error("serve this folder over http (test/serve.ps1)"); });
+    t("scripts load without errors", () => eq(window.__loadErrors, []));
+
+    // Levels
+    t("level 1 at 0 XP", () => eq(GB.levelForXp(0), 1));
+    t("level 2 at 50 XP", () => eq([GB.levelForXp(49), GB.levelForXp(50)], [1, 2]));
+    t("level 10 at 4,050 XP", () => eq([GB.levelForXp(4049), GB.levelForXp(4050)], [9, 10]));
+    t("level 50 at 120,050 XP", () => eq(GB.levelForXp(120050), 50));
+    t("xpForLevel inverts levelForXp", () => { for (let l = 1; l < 80; l++) eq(GB.levelForXp(GB.xpForLevel(l)), l); });
+
+    // Days and streaks
+    t("dayKey is UTC", () => eq(GB.dayKey(Date.UTC(2026, 11, 2, 23, 59)), "2026-12-02"));
+    t("prevDayKey crosses month", () => eq(GB.prevDayKey("2026-12-01"), "2026-11-30"));
+    const days = (n, secs) => {
+      const d = {}; let k = "2026-12-09";
+      for (let i = 0; i < n; i++) { k = GB.prevDayKey(k); d[k] = { seconds: secs }; }
+      return d;
+    };
+    t("streak day 1 with no history", () => eq(GB.streakDayFor({}, "2026-12-10"), 1));
+    t("streak day 4 after 3 qualifying days", () => eq(GB.streakDayFor(days(3, 600), "2026-12-09"), 4));
+    t("streak caps at 7", () => eq(GB.streakDayFor(days(20, 600), "2026-12-09"), 7));
+    t("under 10 minutes breaks streak", () => eq(GB.streakDayFor(days(3, 599), "2026-12-09"), 1));
+    t("currentStreak counts today once qualified", () => {
+      const d = days(2, 600); d["2026-12-09"] = { seconds: 700 };
+      eq(GB.currentStreak(d, "2026-12-09"), 3);
+    });
+
+    // Multipliers
+    t("streak multipliers ramp", () => eq([1,2,3,4,5,6,7,8].map((n) => GB.combinedMultiplier(n, 1)), [1,1.1,1.2,1.4,1.6,1.8,2,2]));
+    t("bonuses add: 2x streak + 2x event = 3x", () => near(GB.combinedMultiplier(7, 2), 3));
+    t("1 XP per 10 s", () => eq(GB.creditXp(10, 0, 1), { seconds: 10, xp: 1 }));
+    t("daily cap of 24 h base", () => eq(GB.creditXp(5, 86398, 1).seconds, 2));
+    t("nothing past the cap", () => eq(GB.creditXp(1, 86400, 3), { seconds: 0, xp: 0 }));
+    t("best day = 72 h of XP", () => near(GB.creditXp(86400, 0, 3).xp, 86400 * 3 / 10));
+
+    // Classification
+    const testRules = {
+      domains: ["adult.example"],
+      platforms: {
+        reddit: { hosts: ["reddit.com"], match: "subreddit", subreddits: ["ListedSub"] },
+        x: { hosts: ["x.com"], match: "post", tags: ["nsfwtag"], keywords: ["spicy word"] },
+      },
+      events: [{ domain: "adult.example", date: "2026-12-25", multiplier: 2 }],
+    };
+    const k = (url, ov) => GB.classifyUrl(url, testRules, ov).kind;
+    t("listed domain + subdomain", () => eq([k("https://adult.example/v/1"), k("https://www.adult.example/")], ["explicit", "explicit"]));
+    t("grouped domains flatten, notes skipped", () => eq(
+      GB.flattenDomains({ _note: "x", tube: ["a.com"], cams: ["b.com"] }), ["a.com", "b.com"]));
+    t("grouped domains classify", () => eq(
+      GB.classifyUrl("https://m.b.com/live", { domains: { cams: ["b.com"] } }).kind, "explicit"));
+    t("lookalike domain does not match", () => eq(k("https://notadult.example/"), "none"));
+    t("unlisted site never counts", () => eq(k("https://youtube.com/watch?v=1"), "none"));
+    t("reddit listed sub (case-insensitive)", () => eq(k("https://www.reddit.com/r/listedsub/comments/x"), "explicit"));
+    t("reddit unlisted sub / home", () => eq([k("https://reddit.com/r/other"), k("https://reddit.com/")], ["none", "none"]));
+    t("x is per-post", () => eq(k("https://x.com/home"), "post"));
+    t("page override beats list", () => eq(k("https://adult.example/v/1", { pages: { "adult.example/v/1": false } }), "none"));
+    t("site override marks unlisted site", () => eq(k("https://youtube.com/watch", { sites: { "youtube.com": true } }), "explicit"));
+    t("non-http pages ignored", () => eq(k("chrome://extensions"), "none"));
+
+    // Video identity
+    const vk = GB.videoKeyFor;
+    t("different ?v= videos get different keys", () => {
+      if (vk("https://youtube.com/watch?v=A", "blob:x", 300, 0) === vk("https://youtube.com/watch?v=B", "blob:x", 300, 0))
+        throw new Error("same key");
+    });
+    t("same video, new blob URL and #hash = same key", () =>
+      eq(vk("https://s.com/view?viewkey=1#t=5", "blob:aaa", 600.2, 0), vk("https://s.com/view?viewkey=1", "blob:bbb", 600.4, 0)));
+    t("player swaps source on same page = new key", () => {
+      if (vk("https://s.com/p", "https://cdn.s.com/a.mp4?tok=1", 100, 0) === vk("https://s.com/p", "https://cdn.s.com/b.mp4?tok=1", 100, 0))
+        throw new Error("same key");
+    });
+    t("source tokens ignored", () =>
+      eq(vk("https://s.com/p", "https://cdn.s.com/a.mp4?tok=1", 100, 0), vk("https://s.com/p", "https://cdn.s.com/a.mp4?tok=2", 100, 0)));
+    t("blob player swaps to different-length video = new key", () => {
+      if (vk("https://s.com/p", "blob:a", 100, 0) === vk("https://s.com/p", "blob:a", 250, 0)) throw new Error("same key");
+    });
+    t("live streams", () => eq(vk("https://cam.com/room", "blob:a", Infinity, 0).endsWith("|live"), true));
+    t("same video via www., tracking params, timestamp, other param order = same key", () => {
+      const a = vk("https://www.site.com/view_video.php?viewkey=XYZ&pkey=123&utm_source=tw&t=90", "blob:1", 600, 0);
+      eq(vk("https://site.com/view_video.php?viewkey=XYZ", "blob:2", 600, 3), a);
+      eq(vk("https://m.site.com/watch?b=2&a=1", "", 5), vk("https://site.com/watch?a=1&b=2", "", 5));
+    });
+    t("real video params kept", () => eq(GB.canonicalPageUrl("https://www.youtube.com/watch?v=abc&t=30&list=L"), "youtube.com/watch?v=abc"));
+
+    // Tag extraction (fake page layouts)
+    const page = (html) => new DOMParser().parseFromString("<body>" + html + "</body>", "text/html");
+    const tagsOf = (html) => GB.extractLabeledTags(page(html));
+    t("tags after a Tags: label", () => eq(tagsOf(
+      `<div class="info"><span>Tags:</span> <a href="/t/a">Red Head</a><a href="/t/b">Beach</a><a>+ Suggest</a></div>`),
+      ["Red Head", "Beach"]));
+    t("Categories label with nested wrapper", () => eq(tagsOf(
+      `<div><div class="lbl"><h3>Categories</h3></div><div class="list"><a>Amateur</a><a>Outdoor</a></div></div>`),
+      ["Amateur", "Outdoor"]));
+    t("footer, nav and menu links ignored", () => eq(tagsOf(`
+      <nav><a href="/categories">Categories</a><a href="/top">Top Rated</a></nav>
+      <div><span>Tags</span><a>Real Tag</a></div>
+      <a href="/tags">Tags</a><a>Not a tag</a>
+      <footer><div><span>Categories</span><a>Privacy</a><a>Terms</a><a>DMCA</a></div></footer>`),
+      ["Real Tag"]));
+    t("links before the label are not tags", () => eq(tagsOf(
+      `<div><a>Uploader Name</a><span>Tags:</span><a>Tag One</a></div>`), ["Tag One"]));
+    t("no label = no tags (random page links ignored)", () => eq(tagsOf(
+      `<div><a href="/tags/x">x link</a><a href="/about">About us</a></div>`), []));
+    t("label with too many links is skipped", () => eq(tagsOf(
+      `<div><span>Tags</span>${"<a>t</a>".repeat(0)}${Array.from({ length: 70 }, (_, i) => "<a>tag" + i + "</a>").join("")}</div>`), []));
+    t("Tags and Categories both read, deduped", () => eq(tagsOf(
+      `<div><b>Categories:</b><a>Alpha</a></div><div><b>Tags:</b><a>Alpha</a><a>Beta</a></div>`), ["Alpha", "Beta"]));
+
+    t("same video in one session counts once; new session starts empty", () => {
+      const s = { videos: {}, videoCount: 0, termCounts: {} };
+      const k1 = vk("https://www.site.com/v?viewkey=1&pkey=a", "blob:1", 300);
+      const k2 = vk("https://site.com/v?viewkey=1", "blob:2", 300);
+      addVideo(s, k1, "beach day", ["tagx"]);
+      addVideo(s, k2, "beach day", ["tagx"]);
+      eq(s.videoCount, 1);
+      eq(s.termCounts, { tagx: 1, beach: 1, day: 1 });
+      eq(newSession(0).videos, {});
+    });
+
+    t("video counts on its first second; 5 videos count as 5", () => {
+      const s = { videos: {}, videoCount: 0, termCounts: {} };
+      addVideo(s, "video1", "red beach", ["tagx"]);
+      eq(s.videoCount, 1);
+      for (let v = 1; v <= 5; v++) for (let i = 0; i < 30; i++) addVideo(s, "video" + v, "red beach", ["tagx"]);
+      eq(s.videoCount, 5);
+      eq(s.termCounts, { tagx: 5, red: 5, beach: 5 });
+    });
+
+    // Comic sites
+    const comicRules = { domains: ["tube.test"], comics: { multiplier: 0.5, activitySeconds: 30, domains: ["comics.test"] } };
+    t("comic site classified as comic with its rate", () => {
+      const c = GB.classifyUrl("https://www.comics.test/comics/some_title", comicRules, {});
+      eq([c.kind, c.multiplier, c.activitySeconds], ["comic", 0.5, 30]);
+    });
+    t("comic site override to not explicit still wins", () =>
+      eq(GB.classifyUrl("https://comics.test/x", comicRules, { sites: { "comics.test": false } }).kind, "none"));
+    t("comic rate multiplies the bonus: 7-day streak 2x -> 1x", () => eq(GB.combinedMultiplier(7, 1, 0.5), 1));
+    t("comic rate with no streak -> 0.5x; streak + event 3x -> 1.5x", () =>
+      eq([GB.combinedMultiplier(1, 1, 0.5), GB.combinedMultiplier(7, 2, 0.5)], [0.5, 1.5]));
+    t("video rate unchanged when no site rate", () => eq(GB.combinedMultiplier(7, 1), 2));
+    t("comic pages of the same comic share a key", () => {
+      const k = GB.comicKeyFor("https://www.comics.test/comics/title");
+      eq([GB.comicKeyFor("https://comics.test/comics/title/3"), GB.comicKeyFor("https://comics.test/comics/title?page=4&utm_source=x"),
+        GB.comicKeyFor("https://comics.test/comics/title/page/2/")], [k, k, k]);
+    });
+    t("different comics have different keys", () => {
+      if (GB.comicKeyFor("https://comics.test/comics/a") === GB.comicKeyFor("https://comics.test/comics/b")) throw new Error("same");
+    });
+    t("summary shows comics", () => eq(GB.buildSummary({ seconds: 600, videoCount: 2, comicCount: 1, xp: 45, top: [] }),
+      "GoonBuddy · 💨 Speedrun!\n⏱️ 10m  🎬 2  📖 1  ⭐ +45"));
+    t("comics-only summary hides the video count", () => eq(GB.buildSummary({ seconds: 600, videoCount: 0, comicCount: 3, xp: 30, top: [] }),
+      "GoonBuddy · 💨 Speedrun!\n⏱️ 10m  📖 3  ⭐ +30"));
+    t("report with top comic", () => eq(GB.buildAdvancedReport([], true, { title: "Comic A", url: "https://c/1", seconds: 900 }),
+      "📖 Top comic: Comic A · 15m\n   https://c/1"));
+
+    // Advanced stats
+    const playThrough = (v, from, to, step) => { for (let t = from; t < to; t += step) GB.recordPlay(v, t, Math.min(to, t + step)); };
+    t("normal 1x playback marks each second once", () => {
+      const v = {};
+      playThrough(v, 0.3, 30.3, 1);
+      eq(Object.keys(v.plays).length, 30);
+      eq(Math.max(...Object.values(v.plays)), 1);
+      eq(v.runs.length, 1);
+    });
+    t("2x playback still marks every second", () => {
+      const v = {};
+      playThrough(v, 0, 20, 2);
+      eq(Object.keys(v.plays).length, 20);
+    });
+    t("seek back and replay counts the part twice, new run", () => {
+      const v = {};
+      playThrough(v, 0, 60, 1);
+      GB.recordPlay(v, 60, 30); // seek back to 0:30
+      playThrough(v, 30, 45, 1);
+      eq(v.plays[35], 2);
+      eq(v.plays[50], 1);
+      eq(v.runs.length, 2);
+      eq([Math.round(v.runs[1].from), Math.round(v.runs[1].to)], [30, 45]);
+    });
+    t("most replayed window", () => {
+      const plays = {};
+      for (let s = 0; s < 300; s++) plays[s] = 1;
+      for (let s = 100; s < 112; s++) plays[s] = 4;
+      for (let s = 200; s < 205; s++) plays[s] = 2;
+      eq(GB.mostReplayedWindow(plays), { from: 100, to: 115, count: 4 });
+    });
+    t("no replays = no window", () => eq(GB.mostReplayedWindow({ 1: 1, 2: 1, 3: 1 }), null));
+    t("short video replay window", () => eq(GB.mostReplayedWindow({ 0: 2, 1: 2, 2: 1 }), { from: 0, to: 15, count: 2 }));
+    t("window starts where replaying starts", () => {
+      const plays = {};
+      for (let s = 0; s < 30; s++) plays[s] = s >= 10 && s < 20 ? 2 : 1;
+      eq(GB.mostReplayedWindow(plays), { from: 10, to: 25, count: 2 });
+    });
+    t("play segments", () => eq(GB.playSegments({ 0: 1, 1: 1, 2: 3, 3: 3, 7: 1 }),
+      [{ from: 0, to: 2, count: 1 }, { from: 2, to: 4, count: 3 }, { from: 7, to: 8, count: 1 }]));
+    t("clock format", () => eq([GB.formatClock(5), GB.formatClock(255), GB.formatClock(3729)], ["0:05", "4:15", "1:02:09"]));
+    t("tag stats", () => eq(GB.tagStats({ a: { terms: ["x", "y"], seconds: 100 }, b: { terms: ["x"], seconds: 50 } }),
+      [{ term: "x", videos: 2, seconds: 150 }, { term: "y", videos: 1, seconds: 100 }]));
+    t("advanced report text", () => eq(GB.buildAdvancedReport([
+      { title: "First video", url: "https://s.com/1", seconds: 720, replay: { from: 255, to: 270, count: 3 } },
+      { title: "", host: "s.com", url: "https://s.com/2", seconds: 60, replay: null },
+    ], true), "🎥 Top videos\n1. First video · 12m\n   🔁 4:15–4:30 ×3\n   https://s.com/1\n2. s.com · 1m\n   https://s.com/2"));
+    t("report without links", () => eq(GB.buildAdvancedReport([{ title: "A", url: "u", seconds: 5 }], false), "🎥 Top videos\n1. A · 5s"));
+
+    // Post matching
+    const xp = testRules.platforms.x;
+    t("hashtag match", () => eq(GB.matchPostText("look #NSFWtag now", xp), "#nsfwtag"));
+    t("hashtag must be whole tag", () => eq(GB.matchPostText("#nsfwtagger", xp), null));
+    t("keyword phrase match", () => eq(GB.matchPostText("so Spicy Word!", xp), "spicy word"));
+    t("keyword needs word boundary", () => eq(GB.matchPostText("spicy wordy", xp), null));
+    t("no match", () => eq(GB.matchPostText("cat video", xp), null));
+
+    // Events
+    t("event multiplier on its date only", () => eq([
+      GB.eventMultiplierFor("https://adult.example/x", testRules, "2026-12-25"),
+      GB.eventMultiplierFor("https://adult.example/x", testRules, "2026-12-26"),
+      GB.eventMultiplierFor("https://other.example/x", testRules, "2026-12-25"),
+    ], [2, 1, 1]));
+
+    // Terms
+    t("keyword cleanup", () => eq(GB.cleanKeywords("The BIG Red-Head video, 4K!! (part 2)"), ["red", "head"]));
+    t("terms dedupe tags + title", () => eq(GB.termsForVideo(["#Redhead", "redhead", "a"], "Redhead at the beach"), ["redhead", "beach"]));
+    t("topTerms sorts by count then name", () => eq(GB.topTerms({ b: 2, a: 2, c: 5 }, 2), [{ term: "c", count: 5 }, { term: "a", count: 2 }]));
+
+    // Summary
+    t("tiers", () => eq([GB.tierFor(60), GB.tierFor(15 * 60), GB.tierFor(61 * 60), GB.tierFor(121 * 60)],
+      ["💨 Speedrun", "🏃 Solid effort", "🏋️ Endurance mode", "🧗 Marathon"]));
+    t("summary text", () => eq(
+      GB.buildSummary({ seconds: 48 * 60, videoCount: 6, xp: 2880, termCounts: { one: 3, two: 2, three: 1, four: 1 } }),
+      [
+        "GoonBuddy · 🏃 Solid effort!",
+        "⏱️ 48m  🎬 6  ⭐ +2,880",
+        "🏷️ one",
+        "🏷️ two",
+        "🏷️ four",
+      ].join("\n")
+    ));
+    t("summary from stored top list, long tags clipped", () => eq(
+      GB.buildSummary({ seconds: 30, videoCount: 1, xp: 3, top: [{ term: "a-very-long-tag-name-that-goes-on", count: 1 }] }),
+      "GoonBuddy · 💨 Speedrun!\n⏱️ 30s  🎬 1  ⭐ +3\n🏷️ a-very-long-tag-name-th…"));
+    t("summary with no tags is just two lines", () =>
+      eq(GB.buildSummary({ seconds: 2 * 3600 + 300, videoCount: 9, xp: 3000, top: [] }),
+        "GoonBuddy · 🧗 Marathon!\n⏱️ 2h 5m  🎬 9  ⭐ +3,000"));
+
+    const out = document.getElementById("out");
+    const failed = results.filter((r) => !r[0]).length;
+    const h = document.createElement("h2");
+    h.className = failed ? "fail" : "pass";
+    h.textContent = failed ? failed + " of " + results.length + " failed" : "All " + results.length + " passed";
+    h.id = "summary";
+    out.append(h);
+    const pre = document.createElement("pre");
+    pre.textContent = results.map((r) => (r[0] ? "✔ " : "✘ ") + r[1]).join("\n");
+    out.append(pre);
+  </script>
+</body>
+</html>

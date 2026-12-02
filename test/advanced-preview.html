@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Advanced stats preview</title></head>
+<body>
+<script>
+  // Renders the real Advanced stats page with fake data and a stubbed chrome API.
+  // Serve with test/serve.ps1 and open http://localhost:8765/test/advanced-preview.html
+  (async () => {
+    const html = await (await fetch("/extension/advanced/advanced.html")).text();
+    const stub = `<base href="/extension/advanced/"><script src="/extension/lib/core.js"><\/script><script>
+      function fakeShot(hue) {
+        const c = document.createElement("canvas"); c.width = 320; c.height = 180;
+        const x = c.getContext("2d");
+        const g = x.createLinearGradient(0, 0, 320, 180);
+        g.addColorStop(0, "hsl(" + hue + ",60%,45%)"); g.addColorStop(1, "hsl(" + (hue + 60) + ",60%,25%)");
+        x.fillStyle = g; x.fillRect(0, 0, 320, 180);
+        x.fillStyle = "#fff"; x.font = "bold 20px sans-serif"; x.fillText("fake frame", 110, 95);
+        return c.toDataURL("image/jpeg", 0.7);
+      }
+      function video(title, host, duration, watched, replays) {
+        const v = { plays: {}, runs: [] };
+        let t = 0;
+        while (t < watched) { GB.recordPlay(v, t, t + 1); t++; }
+        for (const [from, to, times] of replays) for (let k = 0; k < times; k++) {
+          GB.recordPlay(v, t, from); for (let s = from; s < to; s++) GB.recordPlay(v, s, s + 1); t = to;
+        }
+        const seconds = Object.values(v.plays).reduce((a, b) => a + b, 0);
+        return { title, host, url: "https://" + host + "/video/" + Math.random().toString(36).slice(2, 8),
+          duration, seconds, plays: v.plays, runs: v.runs, firstAt: Date.now() - 3e6, lastAt: Date.now() - 2e6,
+          terms: ["tag one", "tag two", "keyword"].slice(0, 1 + (duration % 3)),
+          replay: GB.mostReplayedWindow(v.plays) };
+      }
+      const vids = [
+        Object.assign(video("A fairly long example video title that goes on", "example-tube.com", 900, 600, [[255, 270, 3]]), { shot: fakeShot(280) }),
+        Object.assign(video("Second example", "example-cams.com", 1500, 400, []), { shotBlocked: true }),
+        video("", "example-tube.com", 200, 30, [[10, 20, 1]]),
+      ];
+      const comics = [
+        { title: "Example comic with a long name", host: "example-comics.com", url: "https://example-comics.com/comics/example_comic",
+          seconds: 840, maxDepth: 0.82, firstAt: Date.now() - 3e6, lastAt: Date.now() - 2.2e6, terms: ["tag two", "comic tag"],
+          pages: ["https://example-comics.com/comics/example_comic", "https://example-comics.com/comics/example_comic/2"] },
+        { title: "Short comic", host: "example-comics.com", url: "https://example-comics.com/comics/short",
+          seconds: 95, maxDepth: 0.3, firstAt: Date.now() - 2e6, lastAt: Date.now() - 1.9e6, terms: [], pages: ["https://example-comics.com/comics/short"] },
+      ];
+      const noVideos = new URLSearchParams(location.search).has("comicsOnly");
+      if (noVideos) vids.length = 0;
+      const byKey = Object.fromEntries([...vids, ...comics].map((v, i) => [i, v]));
+      const rec = { id: "1", startedAt: Date.now() - 36e5, endedAt: Date.now() - 18e5,
+        seconds: [...vids, ...comics].reduce((a, v) => a + v.seconds, 0), xp: 150, videoCount: vids.length,
+        comicCount: comics.length, comics,
+        videos: vids.sort((a, b) => b.seconds - a.seconds), tags: GB.tagStats(byKey) };
+      window.chrome = { storage: { local: { get: async () => ({ "adv:1": rec }) } } };
+    <\/script>`;
+    document.open();
+    document.write(html.replace("<head>", "<head>" + stub).replace('<script src="../lib/core.js"><\/script>', ""));
+    document.close();
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GBuddy</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <!-- 18+ gate, shown once -->
+  <section id="gate" hidden>
+    <h1>GBuddy</h1>
+    <p>GBuddy tracks time spent watching explicit adult video. You must be 18 or older to use it.</p>
+    <p class="muted">This local version stores everything on this device only.</p>
+    <button id="confirmAge" class="primary">I am 18 or older</button>
+  </section>
+
+  <!-- Advanced stats disclaimer: must be accepted every time advanced stats are turned on -->
+  <section id="advDisclaimer" hidden>
+    <h1>📊 Advanced stats</h1>
+    <p>Advanced stats record much more detail about what you watch. Please read this before turning them on.</p>
+    <h3>What gets stored</h3>
+    <ul class="disc-list">
+      <li><b>Video links and titles</b> for every video counted in a session.</li>
+      <li><b>Exact watch timestamps</b>: which parts of each video you played, and how many times.</li>
+      <li><b>Screenshots</b>: a still frame from each video, taken about 10 seconds before you closed or switched it.</li>
+      <li><b>Per-video tags</b> and how long you watched each tag.</li>
+    </ul>
+    <h3>How it is handled</h3>
+    <ul class="disc-list">
+      <li>Stored <b>only on this device</b>, in this browser profile. It is never uploaded or shared.</li>
+      <li>Kept for your <b>last 10 sessions</b>; older sessions are deleted automatically.</li>
+      <li>Recorded in <b>incognito windows too</b>, if you allowed GBuddy in incognito.</li>
+      <li>Anyone who can open this browser profile can see it, including the screenshots.</li>
+      <li>"Copy full report" puts video titles and links on your clipboard; be careful where you paste it.</li>
+      <li>Turning advanced stats off <b>deletes all of this data immediately</b>.</li>
+    </ul>
+    <label class="accept-row">
+      <input type="checkbox" id="advAcceptBox">
+      <span>I understand what advanced stats store and accept it.</span>
+    </label>
+    <div class="row">
+      <button id="advCancel">Cancel</button>
+      <button id="advAccept" class="primary" disabled>Enable advanced stats</button>
+    </div>
+  </section>
+
+  <main id="app" hidden>
+    <header>
+      <div>
+        <div class="name" id="displayName">Anonymous</div>
+        <div class="muted" id="streak"></div>
+      </div>
+      <div class="level"><span class="muted">LVL</span> <b id="level">1</b></div>
+    </header>
+
+    <div class="bar"><div id="barFill"></div></div>
+    <div class="row muted small"><span id="xpText"></span><span id="nextText"></span></div>
+
+    <button id="goon" class="primary big">Start Goon Sesh</button>
+    <button id="copyLast" class="wide" hidden>📋 Copy last session summary</button>
+
+    <section id="sessionBox" hidden>
+      <div class="stats">
+        <div><b id="sTime">0 s</b><span>time</span></div>
+        <div><b id="sVideos">0</b><span>videos</span></div>
+        <div id="sComicsBox" hidden><b id="sComics">0</b><span>comics</span></div>
+        <div><b id="sXp">0</b><span>XP</span></div>
+      </div>
+      <div class="muted small" id="sIdle"></div>
+      <h3>Top tags & keywords</h3>
+      <ol id="topTerms"></ol>
+    </section>
+
+    <section class="card">
+      <h3>This page</h3>
+      <div id="pageStatus"></div>
+      <div class="muted small" id="pageRule"></div>
+      <div class="override">
+        <select id="ovScope">
+          <option value="page">This page</option>
+          <option value="site">Whole site</option>
+        </select>
+        <button data-ov="true">Explicit</button>
+        <button data-ov="false">Not explicit</button>
+        <button data-ov="null">Auto</button>
+      </div>
+    </section>
+
+    <details>
+      <summary>Past sessions (<span id="sumCount">0</span>)</summary>
+      <ul id="summaries"></ul>
+      <button id="clearSummaries" class="link">Clear summaries</button>
+    </details>
+
+    <details id="settings">
+      <summary>Settings</summary>
+      <div class="adv-toggle">
+        <label class="switch-row">
+          <input type="checkbox" id="advToggle">
+          <span><b>Advanced stats</b> <span class="muted small" id="advState">off</span></span>
+        </label>
+        <p class="muted small">Top 3 videos in each report, plus an Advanced stats page per session.
+          Stores video links, timestamps and screenshots on this device. You'll be asked to accept first.</p>
+      </div>
+      <label class="small">Display name (3–20 characters)
+        <div class="row"><input id="nameInput" maxlength="20" placeholder="Anonymous"><button id="saveName">Save</button></div>
+      </label>
+      <p class="muted small">Today: <span id="today"></span> · Rules v<span id="rulesVersion"></span></p>
+      <button id="resetAll" class="link danger">Reset all local data</button>
+    </details>
+  </main>
+  <script src="../lib/core.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

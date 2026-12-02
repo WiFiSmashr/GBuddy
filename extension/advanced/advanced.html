@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GoonBuddy · Advanced stats</title>
+  <link rel="stylesheet" href="advanced.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="brand">GoonBuddy · Advanced stats</div>
+        <h1 id="title">Session</h1>
+        <div class="muted" id="when"></div>
+      </div>
+    </header>
+
+    <div id="missing" class="card" hidden>
+      <p>No advanced stats for this session. They may have been deleted (advanced stats turned off,
+        summaries cleared, or the session is older than your last 10).</p>
+    </div>
+
+    <div id="content" hidden>
+      <section class="stats" id="stats"></section>
+
+      <nav class="tabs">
+        <button data-tab="videos" class="active">🎬 Videos</button>
+        <button data-tab="comics">📖 Comics</button>
+        <button data-tab="tags">🏷️ Tags</button>
+      </nav>
+
+      <section id="tab-videos">
+        <p class="muted small">Sorted by time watched. The bar shows the whole video: brighter = played more times.
+          Screenshots are taken about 10 seconds before the video was closed or switched.</p>
+        <div id="videos"></div>
+      </section>
+
+      <section id="tab-comics" hidden>
+        <p class="muted small">Sorted by reading time. Comic time only counts while you scroll at least every 30 s,
+          and earns half the usual XP.</p>
+        <div id="comics"></div>
+      </section>
+
+      <section id="tab-tags" hidden>
+        <p class="muted small">Every tag and title keyword seen this session. Watch time = total time on the videos
+          that had that tag.</p>
+        <table id="tagTable">
+          <thead><tr><th>Tag</th><th>Videos / comics</th><th>Watch time</th><th class="barcol"></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+    </div>
+  </main>
+  <script src="../lib/core.js"></script>
+  <script src="advanced.js"></script>
+</body>
+</html>

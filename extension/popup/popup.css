@@ -1,0 +1,84 @@
+:root {
+  --bg: #15121c;
+  --card: #201b2b;
+  --text: #f1eefa;
+  --muted: #a49cb8;
+  --accent: #8b5cf6;
+  --accent-2: #ec4899;
+  --ok: #22c55e;
+  --danger: #f87171;
+}
+* { box-sizing: border-box; }
+body {
+  width: 340px;
+  margin: 0;
+  padding: 14px;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+h1 { font-size: 20px; margin: 0 0 8px; }
+h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 12px 0 6px; }
+.muted { color: var(--muted); }
+.small { font-size: 11px; }
+.row { display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.name { font-weight: 600; font-size: 15px; }
+.level b { font-size: 22px; }
+.bar { height: 8px; background: var(--card); border-radius: 4px; overflow: hidden; }
+#barFill { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .3s; }
+button {
+  background: var(--card); color: var(--text); border: 1px solid #3a3150;
+  border-radius: 6px; padding: 5px 9px; font: inherit; cursor: pointer;
+}
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+button.big { width: 100%; padding: 11px; font-size: 15px; margin: 12px 0 4px; }
+button.big.on { background: var(--accent-2); border-color: var(--accent-2); }
+button.link { background: none; border: none; color: var(--muted); padding: 4px 0; text-decoration: underline; }
+button.danger { color: var(--danger); }
+button.active { border-color: var(--ok); color: var(--ok); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 6px; margin-top: 8px; }
+.stats div { background: var(--card); border-radius: 6px; padding: 8px; text-align: center; }
+.stats b { display: block; font-size: 16px; }
+.stats span { color: var(--muted); font-size: 11px; }
+ol { margin: 0; padding-left: 20px; }
+ol li { margin: 2px 0; }
+ol li .count { color: var(--muted); }
+.card { background: var(--card); border-radius: 8px; padding: 4px 10px 10px; margin-top: 12px; }
+.override { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
+select, input {
+  background: var(--bg); color: var(--text); border: 1px solid #3a3150;
+  border-radius: 6px; padding: 5px; font: inherit;
+}
+input { flex: 1; }
+.status-explicit { color: var(--ok); font-weight: 600; }
+.status-post { color: #facc15; font-weight: 600; }
+.status-none { color: var(--muted); }
+details { margin-top: 10px; }
+summary { cursor: pointer; color: var(--muted); }
+#summaries { list-style: none; padding: 0; margin: 6px 0; }
+#summaries li { background: var(--card); border-radius: 6px; padding: 7px 9px; margin-bottom: 5px; }
+#summaries .when { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 11px; }
+#summaries .when button { padding: 2px 7px; font-size: 11px; }
+pre.box { margin: 6px 0 0; font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; white-space: pre-wrap; }
+button.wide { width: 100%; margin: 2px 0 4px; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.adv-report { margin-top: 8px; border-top: 1px solid #3a3150; padding-top: 6px; }
+.adv-head { font-weight: 600; margin-bottom: 2px; }
+.adv-report ol { padding-left: 18px; }
+.adv-report li { margin: 4px 0; word-break: break-word; }
+.adv-report a { color: #c4b5fd; }
+.adv-comic { margin: 6px 0 2px; word-break: break-word; }
+.adv-comic a { color: #c4b5fd; }
+.adv-buttons { display: flex; gap: 5px; margin-top: 6px; flex-wrap: wrap; }
+.adv-buttons button { font-size: 11px; padding: 3px 7px; }
+.adv-toggle { background: var(--card); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.adv-toggle p { margin: 4px 0 0; }
+.switch-row, .accept-row { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.switch-row input, .accept-row input { flex: none; margin-top: 2px; accent-color: var(--accent); }
+#advDisclaimer h3 { margin-top: 10px; }
+.disc-list { margin: 0 0 4px; padding-left: 18px; }
+.disc-list li { margin: 3px 0; }
+.accept-row { background: var(--card); border-radius: 8px; padding: 8px 10px; margin: 10px 0; }
+button.copied { border-color: var(--ok); color: var(--ok); }

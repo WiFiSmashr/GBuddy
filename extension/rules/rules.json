@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "_note": "STARTER RULES. Placeholder lists only: replace with the real lists. Holds no user data.",
+  "domains": {
+    "_note": "Dedicated adult sites: any playing video on these hosts or their subdomains counts. Unverified draft list.",
+    "tube": [
+      "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "redtube.com", "youporn.com",
+      "spankbang.com", "eporner.com", "tube8.com", "tnaflix.com", "thumbzilla.com", "drtuber.com",
+      "porntrex.com", "hqporner.com", "txxx.com", "hclips.com", "beeg.com", "porn.com",
+      "sunporno.com", "nuvid.com", "empflix.com", "pornone.com"
+    ],
+    "studios": [
+      "brazzers.com", "realitykings.com", "bangbros.com", "naughtyamerica.com", "mofos.com",
+      "twistys.com", "babes.com", "vixen.com", "blacked.com", "tushy.com", "evilangel.com",
+      "digitalplayground.com"
+    ],
+    "cams": [
+      "chaturbate.com", "stripchat.com", "bongacams.com", "camsoda.com", "myfreecams.com",
+      "livejasmin.com", "cam4.com"
+    ],
+    "creators": [
+      "onlyfans.com", "fansly.com"
+    ]
+  },
+  "comics": {
+    "_note": "Comic sites: no video needed. Time counts while the user has scrolled within the last activitySeconds, and earns `multiplier` x the normal rate (after streak/event bonuses).",
+    "multiplier": 0.5,
+    "activitySeconds": 30,
+    "domains": ["multporn.net"]
+  },
+  "platforms": {
+    "reddit": {
+      "hosts": ["reddit.com"],
+      "match": "subreddit",
+      "subreddits": []
+    },
+    "x": {
+      "hosts": ["x.com", "twitter.com"],
+      "match": "post",
+      "postSelector": "article",
+      "textSelector": "[data-testid='tweetText']",
+      "tags": [],
+      "keywords": []
+    },
+    "bluesky": {
+      "hosts": ["bsky.app"],
+      "match": "post",
+      "postSelector": "[data-testid^='feedItem'], [data-testid^='postThreadItem']",
+      "textSelector": "[data-testid='postText']",
+      "tags": [],
+      "keywords": []
+    },
+    "tumblr": {
+      "hosts": ["tumblr.com"],
+      "match": "post",
+      "postSelector": "article",
+      "textSelector": "",
+      "tags": [],
+      "keywords": []
+    },
+    "telegram": {
+      "hosts": ["web.telegram.org"],
+      "match": "post",
+      "postSelector": ".message, .Message",
+      "textSelector": "",
+      "tags": [],
+      "keywords": []
+    },
+    "discord": {
+      "hosts": ["discord.com"],
+      "match": "post",
+      "postSelector": "li[id^='chat-messages']",
+      "textSelector": "",
+      "tags": [],
+      "keywords": []
+    }
+  },
+  "tagLabels": ["tags", "tag", "categories", "category"],
+  "siteTagSelectors": {
+    "_note": "Optional exact CSS selector per site for its tag links, e.g. \"example.com\": \".video-tags a\". When set, it replaces the label search on that site."
+  },
+  "events": []
+}
