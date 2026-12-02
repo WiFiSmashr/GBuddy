@@ -76,15 +76,6 @@
       <div id="pageStatus"></div>
       <div class="muted small" id="pageRule"></div>
       <div class="ad-note small" id="adNote" hidden></div>
-      <div class="override">
-        <select id="ovScope">
-          <option value="page">This page</option>
-          <option value="site">Whole site</option>
-        </select>
-        <button data-ov="true">Explicit</button>
-        <button data-ov="false">Not explicit</button>
-        <button data-ov="null">Auto</button>
-      </div>
     </section>
 
     <details>
@@ -102,6 +93,19 @@
         </label>
         <p class="muted small">Top 3 videos in each report, plus an Advanced stats page per session.
           Stores video links, timestamps and screenshots on this device. You'll be asked to accept first.</p>
+      </div>
+      <div class="settings-block">
+        <div class="small"><b>Fix detection</b> for <span id="ovHost" class="muted">this page</span></div>
+        <p class="muted small">If this page is counted wrongly, mark it yourself. Auto uses the rules list.</p>
+        <div class="override">
+          <select id="ovScope">
+            <option value="page">This page</option>
+            <option value="site">Whole site</option>
+          </select>
+          <button data-ov="true">Explicit</button>
+          <button data-ov="false">Not explicit</button>
+          <button data-ov="null">Auto</button>
+        </div>
       </div>
       <label class="small">Display name (3–20 characters)
         <div class="row"><input id="nameInput" maxlength="20" placeholder="Anonymous"><button id="saveName">Save</button></div>

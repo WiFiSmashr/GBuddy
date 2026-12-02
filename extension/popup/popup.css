@@ -74,6 +74,9 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .adv-comic a { color: #c4b5fd; }
 .adv-buttons { display: flex; gap: 5px; margin-top: 6px; flex-wrap: wrap; }
 .adv-buttons button { font-size: 11px; padding: 3px 7px; }
+.settings-block { background: var(--card); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.settings-block p { margin: 4px 0 0; }
+.settings-block .override { margin-top: 6px; }
 .adv-toggle { background: var(--card); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
 .adv-toggle p { margin: 4px 0 0; }
 .switch-row, .accept-row { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }

@@ -79,8 +79,9 @@ turns on after the user ticks "I understand" and clicks **Enable** (every time i
 
 ### Testing detection on any site
 
-The popup's **This page** card shows which rule matched. Use **Explicit / Not explicit / Auto**
-(for this page or the whole site) to correct mistakes; corrections are stored locally.
+The popup's **This page** card shows whether the page counts and which rule matched. To correct
+a mistake, open **Settings → Fix detection** and pick **Explicit / Not explicit / Auto** (for
+this page or the whole site); corrections are stored locally.
 This also lets you test the whole loop on any video site before the real lists exist.
 
 ### Files
