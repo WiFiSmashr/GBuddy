@@ -43,6 +43,14 @@
     return { from: prev, to: now };
   }
 
+  // Tell the popup an ad was skipped (at most every 2 s).
+  let lastAdReport = 0;
+  function reportAd(reason) {
+    if (Date.now() - lastAdReport < 2000) return;
+    lastAdReport = Date.now();
+    send({ type: "adSeen", reason });
+  }
+
   // ---------- Comic sites: scroll activity ----------
   // Time on a comic site counts only while the user has scrolled within the
   // last `activitySeconds` (30 s). Opening a page counts as activity, so the
@@ -206,8 +214,7 @@
       return;
     }
     if (Date.now() - configAt > 5000) refreshConfig(); // applies from next tick
-    if (!config || config.kind === "none") return;
-    if (config.kind === "comic") return comicTick();
+    if (!config) return;
 
     // Check every video each second so each one's last position stays fresh.
     const playing = [];
@@ -216,7 +223,21 @@
       if (pos) playing.push({ v, pos });
     }
 
+    // This whole frame is an ad (ad network or unrelated site): never counts.
+    if (config.adFrame) {
+      if (playing.length) reportAd(config.adReason);
+      return;
+    }
+    if (config.kind === "none") return;
+    if (config.kind === "comic") return comicTick();
+
     for (const { v, pos } of playing) {
+      // Ads never count: skip this video, keep looking for real content.
+      const adReason = GB.videoAdReason(v, location.href, { ads: config.ads });
+      if (adReason) {
+        reportAd(adReason);
+        continue;
+      }
       // Playback position, used only when advanced stats are on.
       const position = config.advanced
         ? { from: pos.from, to: pos.to, duration: Number.isFinite(v.duration) ? v.duration : null }

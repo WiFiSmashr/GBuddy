@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Ad skip flow test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; }</style>
+</head>
+<body>
+  <h1>Ad skip flow test</h1>
+  <p>Runs the real content script with a fake player: 3 s "pre-roll" (player in ad mode with a Skip Ad button),
+     then the real video. Ad seconds must not tick; content seconds must. Serve with test/serve.ps1. Takes ~8 s.</p>
+  <pre id="out">running…</pre>
+  <div id="player" class="video-js vjs-ad-playing" style="width:480px;height:270px;position:relative">
+    <video id="v" muted playsinline style="width:480px;height:270px;display:block;background:#000"></video>
+    <button id="skip" style="position:absolute;right:8px;bottom:8px">Skip Ad</button>
+  </div>
+  <script>
+    window.ticks = [];
+    window.ads = [];
+    window.chrome = { runtime: { sendMessage: async (m) => {
+      if (m.type === "classify") return { kind: "explicit", rule: "listed domain test", tagLabels: [], siteTagSelectors: {}, ads: { hosts: [] } };
+      if (m.type === "tick") ticks.push(Date.now());
+      if (m.type === "adSeen") ads.push(m.reason);
+      return null;
+    } } };
+    // A video that really plays: a canvas animation as a live stream.
+    const c = document.createElement("canvas"); c.width = 160; c.height = 90;
+    const ctx = c.getContext("2d"); let n = 0;
+    setInterval(() => { ctx.fillStyle = `hsl(${(n += 7) % 360},60%,50%)`; ctx.fillRect(0, 0, 160, 90); }, 50);
+    const v = document.getElementById("v");
+    v.srcObject = c.captureStream(20);
+    v.play();
+  </script>
+  <script src="../extension/lib/core.js"></script>
+  <script src="../extension/content.js"></script>
+  <script>
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      await sleep(3500);
+      const duringAd = ticks.length;
+      // Pre-roll ends: player leaves ad mode, skip button goes away.
+      document.getElementById("player").className = "video-js";
+      document.getElementById("skip").remove();
+      await sleep(3500);
+      const afterAd = ticks.length - duringAd;
+      const res = { videoTime: +v.currentTime.toFixed(1), ticksDuringAd: duringAd, adReports: ads, ticksAfterAd: afterAd };
+      const pass = v.currentTime > 2 && duringAd === 0 && ads.length >= 1 && afterAd >= 2;
+      document.getElementById("out").textContent = (pass ? "PASS " : "FAIL ") + JSON.stringify(res);
+      document.title = pass ? "PASS" : "FAIL";
+    })();
+  </script>
+</body>
+</html>

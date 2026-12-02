@@ -55,6 +55,7 @@ input { flex: 1; }
 .status-explicit { color: var(--ok); font-weight: 600; }
 .status-post { color: #facc15; font-weight: 600; }
 .status-none { color: var(--muted); }
+.ad-note { color: #fbbf24; margin-top: 4px; }
 details { margin-top: 10px; }
 summary { cursor: pointer; color: var(--muted); }
 #summaries { list-style: none; padding: 0; margin: 6px 0; }

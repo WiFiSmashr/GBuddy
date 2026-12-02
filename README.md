@@ -28,6 +28,23 @@ explicit, a `<video>` is playing and its position is advancing, and the tab is d
 need focus, so time keeps counting while the GBuddy popup is open. Credit is wall-clock (max 1 s per real second across all tabs),
 so 2x playback or several tabs earn nothing extra.
 
+### Ads never count
+
+A playing video is skipped (and the popup shows "🚫 Ad playing, not counted") when:
+
+- it plays in a **frame from an ad network** (`ads.hosts`) or from **another, unrelated site**.
+  Frames count only if they're on the same site as the page, are a listed adult site, or are in
+  `ads.embedHosts` (add a site's external player host there if its real videos stop counting);
+- its **video file comes from an ad network**;
+- it is **wrapped in a link to another site** (clickable video ad);
+- its **player is in ad mode** (class/id words like `ad`, `ads`, `preroll`, `vast`, e.g.
+  `vjs-ad-playing`, `jw-flag-ads`);
+- the player **shows ad-only text**: "Skip ad", "Skip in 5", "Ad 1 of 2", "Your video will play
+  after the ad", "Ad ends in".
+
+Overlay banners shown on top of a real video don't stop it counting. Pop-under ad tabs aren't
+counted unless you switch to them.
+
 ### Comic sites
 
 Sites in the rules file's `comics.domains` count without any video:
@@ -82,6 +99,7 @@ This also lets you test the whole loop on any video site before the real lists e
 | `extension/img/placeholder.svg` | Shown when a video's frame can't be captured |
 | `test/advanced-preview.html` | The Advanced stats page with fake data; open with `?id=1` (add `&comicsOnly` for a comics-only session) |
 | `test/comic-scroll-test.html` | Runs the real content script on a fake comic page to check the scroll rule |
+| `test/ad-flow-test.html` | Runs the real content script on a fake player with a pre-roll ad, then content |
 
 ### Rules file format
 

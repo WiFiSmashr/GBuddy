@@ -75,6 +75,8 @@ function render(v) {
     status.className = "status-" + pg.kind;
     $("pageRule").textContent =
       "Rule: " + pg.rule + (pg.lastMatch ? " · last counted: " + pg.lastMatch : "");
+    $("adNote").hidden = !pg.adSkip;
+    $("adNote").textContent = pg.adSkip ? "🚫 Ad playing, not counted (" + pg.adSkip + ")" : "";
     const scope = $("ovScope").value;
     const cur = scope === "site" ? pg.siteOverride : pg.pageOverride;
     for (const b of document.querySelectorAll("[data-ov]")) {

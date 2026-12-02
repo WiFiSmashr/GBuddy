@@ -22,6 +22,17 @@
       "onlyfans.com", "fansly.com"
     ]
   },
+  "ads": {
+    "_note": "Ad videos never count. `hosts`: ad networks; any frame or video file from them is an ad. `embedHosts`: video players on another domain that a listed site legitimately embeds (frames from other unlisted sites are treated as ads). Draft list, unverified.",
+    "hosts": [
+      "trafficjunky.com", "trafficjunky.net", "exoclick.com", "exosrv.com", "exdynsrv.com", "realsrv.com",
+      "magsrv.com", "juicyads.com", "trafficfactory.biz", "trafficstars.com", "tsyndicate.com",
+      "ero-advertising.com", "plugrush.com", "adspyglass.com", "popads.net", "popcash.net", "adsterra.com",
+      "hilltopads.net", "clickadu.com", "crakrevenue.com", "adxpansion.com", "twinrdsrv.com",
+      "doubleclick.net", "googlesyndication.com", "imasdk.googleapis.com", "adnxs.com", "adsrvr.org"
+    ],
+    "embedHosts": []
+  },
   "comics": {
     "_note": "Comic sites: no video needed. Time counts while the user has scrolled within the last activitySeconds, and earns `multiplier` x the normal rate (after streak/event bonuses).",
     "multiplier": 0.5,

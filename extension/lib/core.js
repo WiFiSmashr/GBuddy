@@ -294,6 +294,113 @@
     return Array.from(set);
   }
 
+  // ---------- Ads: never count them ----------
+
+  // "example.co.uk" style approximation of a host's site (registrable domain).
+  function siteOf(host) {
+    const parts = String(host || "").toLowerCase().replace(/\.$/, "").split(".");
+    if (parts.length <= 2) return parts.join(".");
+    const sld = parts[parts.length - 2];
+    const tld = parts[parts.length - 1];
+    const n = tld.length === 2 && /^(co|com|net|org|ac|gov|ne|or)$/.test(sld) ? 3 : 2;
+    return parts.slice(-n).join(".");
+  }
+
+  function hostOf(url) {
+    try {
+      return new URL(url).hostname.toLowerCase();
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function isAdHost(host, adRules) {
+    return !!host && ((adRules && adRules.hosts) || []).some((d) => hostMatches(host, d));
+  }
+
+  // Should a video inside a frame (iframe) count? Frames are the usual way ad
+  // videos get onto a page, so a frame only counts when it is on the same site
+  // as the page, is a listed adult site itself, or is an allowed player host.
+  // Returns null if OK, or the reason it is treated as an ad.
+  function frameAdReason(frameUrl, pageUrl, rules) {
+    const fh = hostOf(frameUrl);
+    const ph = hostOf(pageUrl);
+    if (!fh || !/^https?:/.test(frameUrl)) return null; // about:blank etc. inherit the page
+    const ads = rules.ads || {};
+    if (isAdHost(fh, ads)) return "ad network frame (" + fh + ")";
+    if (siteOf(fh) === siteOf(ph)) return null;
+    if ((ads.embedHosts || []).some((d) => hostMatches(fh, d))) return null;
+    if (flattenDomains(rules.domains).some((d) => hostMatches(fh, d))) return null;
+    return "video in a frame from another site (" + fh + ")";
+  }
+
+  // Splits class names / ids into words: "vjs-ad-playing" -> vjs, ad, playing;
+  // "mgp_adRollPlaying" -> mgp, ad, roll, playing.
+  function nameWords(s) {
+    return String(s || "")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+  }
+  const AD_WORDS = new Set(["ad", "ads", "advert", "adverts", "advertisement", "advertising", "preroll", "midroll", "postroll", "vast", "sponsor", "sponsored"]);
+  function hasAdName(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const cls = typeof el.className === "string" ? el.className : el.getAttribute && el.getAttribute("class");
+    const words = nameWords(cls).concat(nameWords(el.id));
+    for (let i = 0; i < words.length; i++) {
+      if (AD_WORDS.has(words[i])) return true;
+      if (words[i] === "pre" && words[i + 1] === "roll") return true;
+    }
+    return false;
+  }
+
+  // Text that only shows while a video ad is playing in a player.
+  const AD_TEXT_RE =
+    /\bskip\s+ad(s)?\b|\bskip\s+in\s+\d|\bskip\s*(›|»|>>)|\bad\s+\d+\s*(of|\/)\s*\d+\b|\byour video will (play|start|begin|resume)\b|\bvideo will (play|start|begin) after\b|\bad ends in\b|\bad\s*[·•|:]\s*\d+:\d\d|\bafter (this|the) ad\b/i;
+
+  // The player box around a video: climb while the parent isn't much bigger
+  // than the video itself (max 6 levels).
+  function playerBox(video) {
+    let el = video;
+    const vr = video.getBoundingClientRect ? video.getBoundingClientRect() : { width: 0, height: 0 };
+    const va = vr.width * vr.height;
+    for (let i = 0; i < 6; i++) {
+      const p = el.parentElement;
+      if (!p || p === p.ownerDocument.body) break;
+      const pr = p.getBoundingClientRect();
+      if (va > 0 && pr.width * pr.height > va * 2.25) break;
+      el = p;
+    }
+    return el;
+  }
+
+  // Is this playing <video> an ad? Returns the reason, or null if it's content.
+  function videoAdReason(video, pageUrl, rules) {
+    const ads = (rules && rules.ads) || {};
+    const src = video.currentSrc || video.src || "";
+    if (src && !src.startsWith("blob:") && isAdHost(hostOf(src), ads)) return "video file from an ad network";
+
+    // Wrapped in a link to another site: a clickable ad.
+    const link = video.closest("a[href]");
+    if (link) {
+      const lh = hostOf(link.href);
+      if (lh && siteOf(lh) !== siteOf(hostOf(pageUrl))) return "video is a link to another site";
+    }
+
+    // The video or its player is marked as an ad ("vjs-ad-playing", "jw-flag-ads" ...).
+    const box = playerBox(video);
+    for (let el = video; el; el = el.parentElement) {
+      if (hasAdName(el)) return "player is in ad mode";
+      if (el === box) break;
+    }
+
+    // Ad-only text visible in the player ("Skip ad", "Ad 1 of 2", "Your video will play after the ad").
+    const text = (box.innerText || box.textContent || "").slice(0, 3000);
+    if (AD_TEXT_RE.test(text)) return "player shows an ad label";
+    return null;
+  }
+
   // ---------- Reading tags from a page (DOM) ----------
 
   const DEFAULT_TAG_LABELS = ["tags", "tag", "categories", "category"];
@@ -546,6 +653,11 @@
     cleanKeywords,
     cleanTag,
     termsForVideo,
+    siteOf,
+    isAdHost,
+    frameAdReason,
+    hasAdName,
+    videoAdReason,
     extractLabeledTags,
     canonicalPageUrl,
     topTerms,

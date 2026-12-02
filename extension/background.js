@@ -17,6 +17,7 @@ let state = null;
 let rules = null;
 const tabMeta = new Map(); // tabId -> { title, tags }
 const tabMatch = new Map(); // tabId -> last rule that counted, for the popup
+const tabAd = new Map(); // tabId -> { at, reason } last ad that was skipped, for the popup
 let saveTimer = null;
 
 // Advanced stats (opt-in) for the running session. Stored under its own key
@@ -89,15 +90,22 @@ async function loadRules() {
 
 // ---------- classification ----------
 
-async function classifyTab(url, isTop) {
+// `frameUrl` is set for iframes: frames from ad networks or unrelated sites
+// never count (that's how most ad videos get onto a page).
+async function classifyTab(url, isTop, frameUrl) {
   await load();
   const r = await loadRules();
+  if (!isTop && frameUrl) {
+    const adReason = GB.frameAdReason(frameUrl, url, r);
+    if (adReason) return { kind: "none", rule: "ad: " + adReason, adFrame: true, adReason };
+  }
   const c = GB.classifyUrl(url, r, state.overrides);
   const out = {
     kind: c.kind,
     rule: c.rule,
     tagLabels: r.tagLabels || [],
     siteTagSelectors: r.siteTagSelectors || {},
+    ads: r.ads || {},
     advanced: !!state.profile.advancedStats,
   };
   if (c.kind === "comic") {
@@ -333,7 +341,15 @@ async function handleTick(msg, sender) {
   const tab = sender.tab;
   if (!(await isDisplayed(tab))) return { counted: false, why: "tab not displayed" };
 
-  // Re-check the page in the background for URL-based rules.
+  // Re-check the page in the background for URL-based rules, and never count
+  // a video from an ad frame, whatever the content script says.
+  if (sender.frameId !== 0 && sender.url) {
+    const adReason = GB.frameAdReason(sender.url, tab.url, await loadRules());
+    if (adReason) {
+      tabAd.set(tab.id, { at: Date.now(), reason: adReason });
+      return { counted: false, why: "ad: " + adReason };
+    }
+  }
   const c = await classifyTab(tab.url, true);
   if (c.kind === "none") return { counted: false, why: c.rule };
 
@@ -410,6 +426,11 @@ async function popupState() {
       multiplier: c.multiplier,
       activitySeconds: c.activitySeconds,
       lastMatch: tabMatch.get(tab.id) || null,
+      // An ad skipped in the last 6 s on this tab.
+      adSkip: (() => {
+        const a = tabAd.get(tab.id);
+        return a && Date.now() - a.at < 6000 ? a.reason : null;
+      })(),
       pageOverride: state.overrides.pages[GB.normalizePageKey(tab.url)],
       siteOverride: state.overrides.sites[host],
     };
@@ -450,7 +471,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const run = async () => {
     switch (msg.type) {
       case "classify":
-        return classifyTab(sender.tab ? sender.tab.url : sender.url, msg.isTop);
+        return classifyTab(sender.tab ? sender.tab.url : sender.url, msg.isTop, msg.isTop ? null : sender.url);
+      case "adSeen":
+        if (sender.tab) tabAd.set(sender.tab.id, { at: Date.now(), reason: String(msg.reason || "ad") });
+        return true;
       case "pageMeta":
         if (sender.tab) tabMeta.set(sender.tab.id, { title: msg.title, tags: msg.tags });
         return true;
@@ -518,6 +542,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabMeta.delete(tabId);
   tabMatch.delete(tabId);
+  tabAd.delete(tabId);
 });
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (info.url) {

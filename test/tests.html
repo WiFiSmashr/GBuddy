@@ -171,6 +171,61 @@
       eq(s.termCounts, { tagx: 5, red: 5, beach: 5 });
     });
 
+    // Ads
+    const adRules = { domains: { tube: ["tube.test"] }, ads: { hosts: ["adnet.test"], embedHosts: ["player.test"] } };
+    t("siteOf", () => eq([GB.siteOf("www.a.tube.test"), GB.siteOf("x.co.uk"), GB.siteOf("a.b.example.co.uk")], ["tube.test", "x.co.uk", "example.co.uk"]));
+    t("ad network frame is an ad", () => eq(!!GB.frameAdReason("https://cdn.adnet.test/v.html", "https://www.tube.test/v/1", adRules), true));
+    t("same-site frame is fine", () => eq(GB.frameAdReason("https://embed.tube.test/p/1", "https://www.tube.test/v/1", adRules), null));
+    t("allowed player host and listed site frames are fine", () => eq([
+      GB.frameAdReason("https://cdn.player.test/e/1", "https://www.tube.test/v/1", adRules),
+      GB.frameAdReason("https://tube.test/embed/9", "https://reddit.com/r/x", adRules)], [null, null]));
+    t("frame from an unrelated site is treated as an ad", () =>
+      eq(/another site/.test(GB.frameAdReason("https://random-promo.test/x", "https://www.tube.test/v/1", adRules)), true));
+    t("ad class names", () => {
+      const mk = (cls, id) => { const d = document.createElement("div"); d.className = cls; if (id) d.id = id; return d; };
+      eq(["vjs-ad-playing", "jw-flag-ads", "mgp_adRollPlaying", "preRoll", "x", "player"].map((c) => GB.hasAdName(mk(c))),
+        [true, true, true, true, false, false]);
+      eq(["header", "add-to-list", "shadow", "download-btn", "loaded", "adult-badge", "headline"].map((c) => GB.hasAdName(mk(c))),
+        [false, false, false, false, false, false, false]);
+      eq(GB.hasAdName(mk("", "adContainer")), true);
+    });
+
+    // Fake players with real layout (the ad check uses the player's size).
+    const lab = document.createElement("div");
+    lab.style.cssText = "position:absolute;left:-9999px;top:0;width:1000px";
+    document.body.append(lab);
+    const player = (inner) => {
+      const w = document.createElement("div");
+      w.style.cssText = "width:640px";
+      w.innerHTML = `<div style="width:800px;padding:20px"><h1>Page title</h1><p>Advertisement</p>${inner}</div>`;
+      lab.append(w);
+      return w.querySelector("video");
+    };
+    const adPage = "https://www.tube.test/v/1";
+    const vid = `<video style="width:640px;height:360px;display:block"></video>`;
+    t("normal player is not an ad (page 'Advertisement' banner elsewhere ignored)", () =>
+      eq(GB.videoAdReason(player(`<div class="player-wrap" style="width:640px;height:360px">${vid}<div class="controls">0:15 / 12:00</div></div>`), adPage, adRules), null));
+    t("player showing 'Skip ad' is an ad", () =>
+      eq(GB.videoAdReason(player(`<div class="player-wrap" style="width:640px;height:360px">${vid}<button>Skip Ad</button></div>`), adPage, adRules), "player shows an ad label"));
+    t("'Your video will play after the ad' is an ad", () =>
+      eq(!!GB.videoAdReason(player(`<div style="width:640px;height:360px">${vid}<span>Your video will play after the ad</span></div>`), adPage, adRules), true));
+    t("'Ad 1 of 2' and 'Skip in 5' are ads", () => eq([
+      !!GB.videoAdReason(player(`<div style="width:640px;height:360px">${vid}<span>Ad 1 of 2</span></div>`), adPage, adRules),
+      !!GB.videoAdReason(player(`<div style="width:640px;height:360px">${vid}<span>Skip in 5</span></div>`), adPage, adRules)], [true, true]));
+    t("player in ad mode (class) is an ad", () =>
+      eq(GB.videoAdReason(player(`<div class="video-js vjs-ad-playing" style="width:640px;height:360px">${vid}</div>`), adPage, adRules), "player is in ad mode"));
+    t("video linking to another site is an ad", () =>
+      eq(GB.videoAdReason(player(`<a href="https://promo.example/landing">${vid}</a>`), adPage, adRules), "video is a link to another site"));
+    t("video linking within the same site is not an ad (thumbnail preview)", () =>
+      eq(GB.videoAdReason(player(`<a href="https://tube.test/v/2">${vid}</a>`), adPage, adRules), null));
+    t("video file from an ad network is an ad", () => {
+      const v = player(vid);
+      v.src = "https://cdn.adnet.test/preroll.mp4";
+      eq(GB.videoAdReason(v, adPage, adRules), "video file from an ad network");
+    });
+    t("overlay banner during real playback doesn't stop counting", () =>
+      eq(GB.videoAdReason(player(`<div style="width:640px;height:360px">${vid}<div class="overlay-banner">Advertisement · Close</div></div>`), adPage, adRules), null));
+
     // Comic sites
     const comicRules = { domains: ["tube.test"], comics: { multiplier: 0.5, activitySeconds: 30, domains: ["comics.test"] } };
     t("comic site classified as comic with its rate", () => {
