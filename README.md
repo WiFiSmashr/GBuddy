@@ -1,0 +1,2 @@
+# GBuddy
+Official GBuddy Repository
