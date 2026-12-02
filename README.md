@@ -97,6 +97,8 @@ This also lets you test the whole loop on any video site before the real lists e
 | `test/popup-preview.html` | The real popup with fake data, for checking layout without loading the extension |
 | `extension/advanced/` | Advanced stats page (opt-in) |
 | `extension/img/placeholder.svg` | Shown when a video's frame can't be captured |
+| `extension/icons/` | Toolbar and extension icons (16, 32, 48, 128 px) |
+| `test/make-icons.html` | Redraws the icons; open it served by `test/serve.ps1` and save each PNG |
 | `test/advanced-preview.html` | The Advanced stats page with fake data; open with `?id=1` (add `&comicsOnly` for a comics-only session) |
 | `test/comic-scroll-test.html` | Runs the real content script on a fake comic page to check the scroll rule |
 | `test/ad-flow-test.html` | Runs the real content script on a fake player with a pre-roll ad, then content |

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GBuddy icon generator</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 20px; }
+    .row { display: flex; gap: 16px; align-items: center; padding: 10px; border-radius: 8px; margin: 6px 0; }
+    .light { background: #f1f1f1; } .dark { background: #202124; }
+  </style>
+</head>
+<body>
+  <h1>GBuddy icon generator</h1>
+  <p>Draws the toolbar icon (white "GB" on a violet-to-pink rounded square) at 16, 32, 48 and 128 px.
+     Right-click each to save as <code>extension/icons/icon-SIZE.png</code>, or read <code>window.icons</code> (base64 PNGs).
+     Serve with test/serve.ps1 and open http://localhost:8765/test/make-icons.html</p>
+  <div class="row light" id="light"></div>
+  <div class="row dark" id="dark"></div>
+  <script>
+    const SIZES = [16, 32, 48, 128];
+    function draw(size) {
+      const c = document.createElement("canvas");
+      c.width = c.height = size;
+      const x = c.getContext("2d");
+      const r = size * 0.22; // corner radius, matches the 128 px design (28 px)
+      const g = x.createLinearGradient(0, 0, size, size);
+      g.addColorStop(0, "#8b5cf6");
+      g.addColorStop(1, "#ec4899");
+      x.fillStyle = g;
+      x.beginPath();
+      x.roundRect(0, 0, size, size, r);
+      x.fill();
+      // Small sizes get slightly bigger letters so "GB" stays readable.
+      const fontPx = size <= 16 ? size * 0.62 : size <= 32 ? size * 0.54 : size * 0.49;
+      x.fillStyle = "#fff";
+      x.font = `800 ${fontPx}px "Segoe UI", Arial, sans-serif`;
+      x.textAlign = "center";
+      x.textBaseline = "middle";
+      if ("letterSpacing" in x) x.letterSpacing = `${-fontPx * 0.05}px`;
+      x.fillText("GB", size / 2, size / 2 + fontPx * 0.04);
+      return c;
+    }
+    window.icons = {};
+    for (const s of SIZES) {
+      const c = draw(s);
+      window.icons[s] = c.toDataURL("image/png").split(",")[1];
+      for (const id of ["light", "dark"]) {
+        const img = new Image();
+        img.src = c.toDataURL("image/png");
+        img.title = "icon-" + s + ".png";
+        document.getElementById(id).append(img);
+      }
+    }
+  </script>
+</body>
+</html>
