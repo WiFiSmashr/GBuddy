@@ -2,6 +2,8 @@
 
 Official GBuddy Repository
 
+## !!! SATIRE PROJECT !!!
+
 ## Local-only version (milestones 1–2)
 
 This is the **local MVP**: Goon Button, explicit-video detection, XP and levels,
