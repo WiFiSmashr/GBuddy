@@ -265,6 +265,16 @@ async function heartbeat(user, body, env) {
       .bind(user.id, today, gainedSeconds, gainedXp)
       .run();
   }
+  if (gainedSeconds > 0) {
+    // For the rolling 7-day / 24-hour time boards.
+    await env.DB.prepare(
+      "INSERT INTO hours (user_id, hour, seconds) VALUES (?, ?, ?) " +
+        "ON CONFLICT (user_id, hour) DO UPDATE SET seconds = seconds + excluded.seconds"
+    )
+      .bind(user.id, hourOf(now), gainedSeconds)
+      .run();
+    await pruneHours(env, now);
+  }
   const t = days[today] || { seconds: 0, xp: 0 };
   days[today] = { seconds: t.seconds + gainedSeconds, xp: t.xp + gainedXp };
   user.xp += gainedXp;
@@ -282,64 +292,128 @@ async function heartbeat(user, body, env) {
 
 // ---------- leaderboards ----------
 //
-// Two all-time boards: "level" (ordered by XP, which decides the level) and
-// "time" (total counted time, independent of XP). Hidden users and users
-// with nothing yet are left out. Rows show rank, display name (or
-// "Anonymous"), level, XP and time; IDs are never included.
+// Boards: "level" (all time, ordered by XP, which decides the level), and
+// time watched (counted time, independent of XP) over three windows:
+// "time" (all time), "time7d" (rolling last 7 days) and "time24h" (rolling
+// last 24 hours). The rolling ones use per-hour totals, so the window moves
+// an hour at a time: the current hour plus the 167 (or 23) hours before it.
+// Hidden users and users with nothing in the window are left out. Rows show
+// rank, display name (or "Anonymous"), level, XP and time; never IDs.
 
+const HOUR_MS = 3600 * 1000;
+const hourOf = (ms) => Math.floor(ms / HOUR_MS);
 const BOARDS = {
   level: { col: "xp" },
   time: { col: "seconds" },
+  time7d: { hours: 7 * 24 },
+  time24h: { hours: 24 },
 };
 const BOARD_SIZE = 10;
-const boardCache = new Map(); // board -> { at, body }: per server instance, saves database reads
+const boardCache = new Map(); // board -> { at, rows }: per server instance, saves database reads
 
-async function leaderboard(url, env) {
-  const name = url.searchParams.get("board") || "level";
-  const board = BOARDS[name];
-  if (!board) return fail(400, "bad_board", "Board must be level or time.");
-  const ttl = num(env, "LEADERBOARD_CACHE_SECONDS", 60) * 1000;
-  const cached = boardCache.get(name);
-  if (cached && Date.now() - cached.at < ttl) return json(cached.body, 200, { "cache-control": "public, max-age=60" });
-  const { results } = await env.DB.prepare(
-    `SELECT display_name, xp, seconds FROM users WHERE hidden = 0 AND ${board.col} > 0 ` +
-      `ORDER BY ${board.col} DESC, created_at ASC LIMIT ?`
-  )
-    .bind(BOARD_SIZE)
-    .all();
-  const body = {
-    board: name,
-    updatedAt: Date.now(),
-    rows: results.map((r, i) => ({
-      rank: i + 1,
-      name: r.display_name || "Anonymous",
-      level: GB.levelForXp(r.xp),
-      xp: r.xp,
-      seconds: r.seconds,
-    })),
-  };
-  boardCache.set(name, { at: Date.now(), body });
-  return json(body, 200, { "cache-control": "public, max-age=60" });
+// Per-hour rows older than the longest window are deleted (at most every 10
+// minutes per server instance), so the server never keeps more than a week of them.
+let lastPrune = 0;
+async function pruneHours(env, now) {
+  if (now - lastPrune < 10 * 60 * 1000) return;
+  lastPrune = now;
+  await env.DB.prepare("DELETE FROM hours WHERE hour <= ?").bind(hourOf(now) - 7 * 24).run();
 }
 
-// The caller's own place on both boards (rank 0 = not on that board).
-async function myRanks(user, env) {
-  const out = { hidden: !!user.hidden };
-  for (const [name, b] of Object.entries(BOARDS)) {
-    const mine = user[b.col] || 0;
-    const total = await env.DB.prepare(`SELECT COUNT(*) AS n FROM users WHERE hidden = 0 AND ${b.col} > 0`).first();
-    let rank = 0;
-    if (!user.hidden && mine > 0) {
-      const ahead = await env.DB.prepare(
-        `SELECT COUNT(*) AS n FROM users WHERE hidden = 0 AND (${b.col} > ? OR (${b.col} = ? AND created_at < ?))`
-      )
-        .bind(mine, mine, user.created_at)
-        .first();
-      rank = ahead.n + 1;
-    }
-    out[name] = { rank, of: total.n, xp: user.xp, level: GB.levelForXp(user.xp), seconds: user.seconds || 0 };
+const toRows = (results) =>
+  results.map((r, i) => ({
+    rank: i + 1,
+    name: r.display_name || "Anonymous",
+    level: GB.levelForXp(r.xp),
+    xp: r.xp,
+    seconds: r.seconds,
+  }));
+
+async function boardRows(name, env) {
+  const board = BOARDS[name];
+  const ttl = num(env, "LEADERBOARD_CACHE_SECONDS", 60) * 1000;
+  const cached = boardCache.get(name);
+  if (cached && Date.now() - cached.at < ttl) return cached;
+  let results;
+  if (board.col) {
+    ({ results } = await env.DB.prepare(
+      `SELECT display_name, xp, seconds FROM users WHERE hidden = 0 AND ${board.col} > 0 ` +
+        `ORDER BY ${board.col} DESC, created_at ASC LIMIT ?`
+    )
+      .bind(BOARD_SIZE)
+      .all());
+  } else {
+    ({ results } = await env.DB.prepare(
+      "SELECT u.display_name, u.xp, SUM(h.seconds) AS seconds FROM hours h JOIN users u ON u.id = h.user_id " +
+        "WHERE h.hour > ? AND u.hidden = 0 GROUP BY h.user_id HAVING SUM(h.seconds) > 0 " +
+        "ORDER BY seconds DESC, u.created_at ASC LIMIT ?"
+    )
+      .bind(hourOf(Date.now()) - board.hours, BOARD_SIZE)
+      .all());
   }
-  return json(out);
+  const entry = { at: Date.now(), rows: toRows(results) };
+  boardCache.set(name, entry);
+  return entry;
+}
+
+// The caller's own place on every board (rank 0 = not on that board).
+// `seconds` is the time inside that board's window.
+async function ranksFor(user, env) {
+  const out = { hidden: !!user.hidden };
+  const base = { xp: user.xp, level: GB.levelForXp(user.xp) };
+  for (const [name, b] of Object.entries(BOARDS)) {
+    let mine, of, rank = 0;
+    if (b.col) {
+      mine = user[b.col] || 0;
+      of = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM users WHERE hidden = 0 AND ${b.col} > 0`).first()).n;
+      if (!user.hidden && mine > 0) {
+        const ahead = await env.DB.prepare(
+          `SELECT COUNT(*) AS n FROM users WHERE hidden = 0 AND (${b.col} > ? OR (${b.col} = ? AND created_at < ?))`
+        )
+          .bind(mine, mine, user.created_at)
+          .first();
+        rank = ahead.n + 1;
+      }
+      out[name] = Object.assign({ rank, of }, base, { seconds: user.seconds || 0 });
+    } else {
+      const from = hourOf(Date.now()) - b.hours;
+      mine = (await env.DB.prepare("SELECT COALESCE(SUM(seconds), 0) AS s FROM hours WHERE user_id = ? AND hour > ?")
+        .bind(user.id, from)
+        .first()).s;
+      const sums =
+        "SELECT h.user_id, SUM(h.seconds) AS s, u.created_at AS c FROM hours h JOIN users u ON u.id = h.user_id " +
+        "WHERE h.hour > ? AND u.hidden = 0 GROUP BY h.user_id HAVING SUM(h.seconds) > 0";
+      of = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM (${sums})`).bind(from).first()).n;
+      if (!user.hidden && mine > 0) {
+        const ahead = await env.DB.prepare(`SELECT COUNT(*) AS n FROM (${sums}) WHERE s > ? OR (s = ? AND c < ?)`)
+          .bind(from, mine, mine, user.created_at)
+          .first();
+        rank = ahead.n + 1;
+      }
+      out[name] = Object.assign({ rank, of }, base, { seconds: mine });
+    }
+  }
+  return out;
+}
+
+// Every board in one call, plus your own ranks when signed in, so the popup
+// needs one request a minute for all of it.
+async function leaderboards(user, env) {
+  const names = Object.keys(BOARDS);
+  const entries = await Promise.all(names.map((n) => boardRows(n, env)));
+  const boards = {};
+  names.forEach((n, i) => (boards[n] = entries[i].rows));
+  const body = { updatedAt: Math.min(...entries.map((e) => e.at)), boards };
+  if (user) body.me = await ranksFor(user, env);
+  return json(body, 200, { "cache-control": user ? "no-store" : "public, max-age=60" });
+}
+
+// Older extension copies: one board per call, and ranks separately.
+async function leaderboardOne(url, env) {
+  const name = url.searchParams.get("board") || "level";
+  if (!BOARDS[name]) return fail(400, "bad_board", "Board must be level, time, time7d or time24h.");
+  const b = await boardRows(name, env);
+  return json({ board: name, updatedAt: b.at, rows: b.rows }, 200, { "cache-control": "public, max-age=60" });
 }
 
 async function setHidden(user, body, env) {
@@ -353,9 +427,49 @@ async function setHidden(user, body, env) {
 async function deleteMe(user, env) {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM days WHERE user_id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM hours WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
   ]);
   return json({ deleted: true });
+}
+
+// ---------- rate limits ----------
+//
+// Cloudflare rate-limit counters (see wrangler.jsonc), checked before any
+// database read so a flood can't use up the database's daily allowance:
+//   RL_NETWORK: every request, per network address (people sharing a
+//               network share this one).
+//   RL_POLL:    per ID, for what the extension does on its own each minute:
+//               a heartbeat or a profile refresh, the leaderboards, and
+//               nothing else (rules downloads only count per network).
+//   RL_ACTION:  per ID, for things you click: start/end, name, hide, delete.
+// Requests over a limit get 429 "rate_limited"; the extension waits a minute.
+// Note: blocked requests still count toward Cloudflare's daily Worker request
+// allowance; only a rule in front of the Worker (custom domain) avoids that.
+
+const POLL_ROUTES = new Set(["GET /v1/me", "POST /v1/heartbeat", "GET /v1/leaderboards", "GET /v1/leaderboard", "GET /v1/leaderboard/me"]);
+
+async function overLimit(binding, key) {
+  if (!binding || !key) return false;
+  try {
+    const { success } = await binding.limit({ key });
+    return !success;
+  } catch (e) {
+    return false; // never lock everyone out because the counter had a problem
+  }
+}
+
+function rateLimited() {
+  const r = fail(429, "rate_limited", "Too many requests. Try again in a minute.", { retryIn: 60 });
+  r.headers.set("retry-after", "60");
+  return r;
+}
+
+// The ID a request claims to be, before checking its secret (so limits apply
+// before the database is read).
+function claimedId(req) {
+  const m = /^Bearer (\d{10})\./.exec(req.headers.get("authorization") || "");
+  return m ? m[1] : null;
 }
 
 // ---------- router ----------
@@ -364,13 +478,20 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
+    const key = req.method + " " + path;
     try {
-      if (req.method === "GET" && path === "/") return new Response("GBuddy API\n", { headers: { "content-type": "text/plain" } });
-      if (req.method === "GET" && path === "/v1/rules") {
-        return json(rules, 200, { "cache-control": "public, max-age=300" });
-      }
-      if (req.method === "POST" && path === "/v1/register") return register(req, env);
-      if (req.method === "GET" && path === "/v1/leaderboard") return leaderboard(url, env);
+      if (key === "GET /") return new Response("GBuddy API\n", { headers: { "content-type": "text/plain" } });
+      if (await overLimit(env.RL_NETWORK, req.headers.get("cf-connecting-ip") || "local")) return rateLimited();
+
+      if (key === "GET /v1/rules") return json(rules, 200, { "cache-control": "public, max-age=300" });
+      if (key === "POST /v1/register") return register(req, env);
+
+      const id = claimedId(req);
+      if (id && (await overLimit(POLL_ROUTES.has(key) ? env.RL_POLL : env.RL_ACTION, id))) return rateLimited();
+
+      // Signing in is optional for these: without it you get the public part.
+      if (key === "GET /v1/leaderboards") return leaderboards(id ? await authUser(req, env) : null, env);
+      if (key === "GET /v1/leaderboard") return leaderboardOne(url, env);
 
       const routes = {
         "GET /v1/me": (u) => me(u, env),
@@ -379,10 +500,10 @@ export default {
         "POST /v1/session/end": (u, b) => endSession(u, b, env),
         "POST /v1/heartbeat": (u, b) => heartbeat(u, b, env),
         "POST /v1/delete": (u) => deleteMe(u, env),
-        "GET /v1/leaderboard/me": (u) => myRanks(u, env),
+        "GET /v1/leaderboard/me": async (u) => json(await ranksFor(u, env)),
         "POST /v1/hidden": (u, b) => setHidden(u, b, env),
       };
-      const route = routes[req.method + " " + path];
+      const route = routes[key];
       if (!route) return fail(404, "not_found", "No such endpoint.");
       let body = {};
       if (req.method === "POST") {

@@ -237,7 +237,8 @@ Everyone has the new rules within about an hour.
 ### Server (milestone 3)
 
 A Cloudflare Worker with a D1 database, in `server/`. It stores only a random 10-digit ID, a hash
-of the device secret, the display name, total XP and daily totals.
+of the device secret, the display name, total XP and time, daily totals, and hourly time for the
+last 7 days (for the rolling time boards; older hours are deleted).
 
 - **ID:** after the 18+ confirmation the extension asks the server for an ID and a secret. The secret
   stays in the extension; the server keeps only its SHA-256 hash. Every call sends both over HTTPS.
@@ -251,9 +252,23 @@ of the device secret, the display name, total XP and daily totals.
   nonce from the server, so repeated or copied heartbeats are refused. Starting a session on
   another device replaces the older session: only the newest one earns.
 - **Display names** are set on the server: 3–20 characters (letters, numbers, spaces, `_ - .`), a
-  basic word filter, and one change a week (clearing back to Anonymous is always allowed).
+  basic word filter, no web addresses (`site.com`, `site dot com`, `www`) or phone numbers (7+
+  digits), and one change a week (clearing back to Anonymous is always allowed).
 - **New IDs** are limited to 10 per network per day. The network address is hashed with a secret
   salt and kept only for that day.
+- **Request limits** (Cloudflare's rate limiting, checked before the database is touched):
+  - **3 automatic requests per ID per minute:** the extension needs one heartbeat (or a profile
+    refresh when no session is running) and one leaderboard call (both boards and your ranks) a
+    minute, so 3 leaves room for one more. The extension reuses the leaderboards for a minute
+    however often the popup asks.
+  - **10 clicked actions per ID per minute:** start/end session, name, hide, delete.
+  - **120 requests per network address per minute**, everything included (people on one network
+    share this). Rules downloads only count here.
+  - Over a limit the server answers 429 with `retryIn: 60`, and the extension waits a minute;
+    counted seconds aren't lost, they go with the next heartbeat.
+  - These limits protect the database's daily allowance. Refused requests still count toward
+    Cloudflare's 100,000 Worker requests a day; only a rate-limiting rule in front of the Worker
+    (which needs a custom domain) would stop that.
 - **Reset everything** (Settings) deletes the ID's data on the server too, then makes a new ID.
 - **Offline:** seconds wait in the extension and are sent when the server is reachable again, still
   limited to the real time since the last heartbeat that got through.
@@ -263,8 +278,12 @@ of the device secret, the display name, total XP and daily totals.
 The popup has two tabs: **Goon** (everything above) and **🏆 Leaderboards**, with two all-time boards:
 
 - **⭐ Level:** ranked by XP (which decides the level). Rows show level and XP.
-- **⏱️ Time watched:** ranked by total counted time, independent of XP (streak and event bonuses
-  don't change it; browsing time counts as time, at its full length).
+- **⏱️ Time watched:** ranked by counted time, independent of XP (streak and event bonuses
+  don't change it; browsing time counts as time, at its full length), with three windows:
+  **All time**, **7 days** and **24 hours**. The 7-day and 24-hour boards are rolling: they count
+  the current clock hour plus the 167 (or 23) hours before it, so they move forward an hour at a
+  time. For them the server keeps counted seconds per user per hour, and deletes those hourly
+  rows once they are more than 7 days old.
 
 Each board shows the top 10 (display name or "Anonymous", never IDs) and your own rank, even
 outside the top 10. Boards refresh about once a minute. Everyone with XP is listed by default;
@@ -306,8 +325,13 @@ live server with a throwaway ID that it deletes. The `IP_SALT` secret is set onc
 #### Server tests
 
 Start the test server (`server/scripts/dev-test.cmd`: port 8788, a fresh database on each start,
-short limits), then run `npm.cmd test` in `server/`. It covers the API and also runs the real
-`background.js` with fake Chrome APIs against the server.
+the `test` settings from `wrangler.jsonc` with short limits and high request limits), then run
+`npm.cmd test` in `server/`. It covers the API and also runs the real `background.js` with fake
+Chrome APIs against the server (`test/_harness.mjs`).
+
+To test the real request limits, also start `server/scripts/dev-limits.cmd` (port 8789); the limit
+tests are skipped without it. `$env:GBUDDY_LONG = "1"` adds a 2.5-minute test of normal use at the
+real heartbeat pace, which must never be refused.
 
 #### API
 
@@ -318,14 +342,14 @@ short limits), then run `npm.cmd test` in `server/`. It covers the API and also 
 | `POST /v1/name` | Set or clear the display name |
 | `POST /v1/session/start`, `/v1/session/end` | Open or close the one active session |
 | `POST /v1/heartbeat` | Seconds since the last heartbeat; answers with the new totals |
-| `GET /v1/leaderboard?board=level\|time` | Top 10 of a board (no sign-in needed) |
-| `GET /v1/leaderboard/me` | Your rank on both boards |
+| `GET /v1/leaderboards` | Top 10 of every board (`level`, `time`, `time7d`, `time24h`); with sign-in, also your ranks |
+| `GET /v1/leaderboard?board=level\|time`, `/v1/leaderboard/me` | Older one-board calls, kept for older copies of the extension |
 | `POST /v1/hidden` | Hide from or show on the leaderboards |
 | `POST /v1/delete` | Delete this ID and its data |
 | `GET /v1/rules` | The rules file |
 
-Everything except register, rules and the leaderboard list needs `Authorization: Bearer <id>.<secret>`. There is no call
-that adds XP directly.
+Everything except register, rules and the leaderboards needs `Authorization: Bearer <id>.<secret>`.
+There is no call that adds XP directly.
 
 ### Files
 

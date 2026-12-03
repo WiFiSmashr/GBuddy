@@ -837,12 +837,39 @@ async function doSync() {
   srv.error = r.error;
 }
 
-// Refresh the server totals when the popup is open and nothing was heard for a minute.
+// Both leaderboards and your ranks: one request, reused for a minute however
+// often the popup asks (the server allows 3 automatic requests per ID a minute).
+let lbCache = null; // { at, key, data }
+let lbLoading = null;
+async function leaderboardData(fresh) {
+  const ident = identity();
+  const key = serverUrl() + "|" + (ident ? ident.id : "");
+  if (lbCache && lbCache.key !== key) lbCache = null; // another ID or server
+  if (lbCache && Date.now() - lbCache.at < 60000 && !fresh) return lbCache;
+  if (!lbLoading) {
+    lbLoading = api("GET", "/v1/leaderboards")
+      .then((r) => {
+        if (r.status === 200) lbCache = { at: Date.now(), key, data: r.data };
+        // Over the limit or offline: keep showing the last boards if there are any.
+        else if (!lbCache) return { error: r.status === 429 ? "The server is busy. Trying again in a minute." : r.error };
+        else lbCache.at = Date.now(); // wait a minute before asking again
+        return lbCache;
+      })
+      .finally(() => {
+        lbLoading = null;
+      });
+  }
+  return lbLoading;
+}
+
+// Refresh the server totals when the popup is open and nothing was heard for
+// a minute. Not while a server session is open: its heartbeats bring them.
 let refreshing = false;
 let lastRefreshTry = 0;
 async function refreshFromServer() {
   if (refreshing || syncing) return;
   const last = state.server.last;
+  if (state.server.session && last) return;
   if ((last && Date.now() - last.at < 60000) || Date.now() - lastRefreshTry < 15000) return;
   lastRefreshTry = Date.now();
   if (!identity()) {
@@ -857,6 +884,7 @@ async function refreshFromServer() {
       state.server.error = null;
       save();
     } else if (r.status === 401) lostIdentity();
+    else if (r.status === 429) lastRefreshTry = Date.now() + 45000; // over the limit: wait a minute, quietly
     else state.server.error = r.error;
   } finally {
     refreshing = false;
@@ -1063,17 +1091,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case "leaderboard": {
         // One board (top 10) plus your own place on it.
         await load();
-        const board = msg.board === "time" ? "time" : "level";
-        const [list, mine] = await Promise.all([
-          api("GET", "/v1/leaderboard?board=" + board, undefined, null),
-          identity() ? api("GET", "/v1/leaderboard/me") : Promise.resolve(null),
-        ]);
-        if (list.status !== 200) return { error: list.error };
+        const board = ["level", "time", "time7d", "time24h"].includes(msg.board) ? msg.board : "level";
+        const lb = await leaderboardData(msg.fresh);
+        if (lb.error) return { error: lb.error };
+        const me = lb.data.me;
         return {
           board,
-          rows: list.data.rows,
-          updatedAt: list.data.updatedAt,
-          me: mine && mine.status === 200 ? Object.assign({ hidden: mine.data.hidden }, mine.data[board]) : null,
+          rows: lb.data.boards[board] || [],
+          updatedAt: lb.data.updatedAt,
+          me: me && me[board] ? Object.assign({ hidden: me.hidden }, me[board]) : me ? { hidden: me.hidden, rank: 0, of: 0 } : null,
         };
       }
       case "setHidden": {
@@ -1082,6 +1108,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const r = await api("POST", "/v1/hidden", { hidden: !!msg.hidden });
         if (r.status !== 200) return Object.assign(await popupState(), { hiddenError: r.error });
         applyServer(r.data);
+        lbCache = null; // your row moves
         await save(true);
         return popupState();
       }

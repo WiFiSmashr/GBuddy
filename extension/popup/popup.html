@@ -151,9 +151,14 @@
     </div>
 
     <section id="boardTab" hidden>
-      <div class="seg">
+      <div class="seg" id="boardSeg">
         <button class="on" data-board="level">⭐ Level</button>
         <button data-board="time">⏱️ Time watched</button>
+      </div>
+      <div class="seg sub" id="rangeSeg" hidden>
+        <button class="on" data-range="time">All time</button>
+        <button data-range="time7d">7 days</button>
+        <button data-range="time24h">24 hours</button>
       </div>
       <div class="board-me" id="boardMe"></div>
       <ol class="board" id="boardList"></ol>

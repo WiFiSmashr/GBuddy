@@ -3,6 +3,7 @@
 // GBUDDY_API overrides the address (default http://127.0.0.1:8788).
 import test from "node:test";
 import assert from "node:assert/strict";
+import { checkDisplayName } from "../src/names.js";
 
 const BASE = process.env.GBUDDY_API || "http://127.0.0.1:8788";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -47,13 +48,18 @@ test("a new user starts at 0 XP, level 1, Anonymous", async () => {
 });
 
 test("display names are checked", async () => {
-  for (const bad of ["ab", "x".repeat(21), "Ünïcode", "GBuddy Admin", "n1gg3r", "big fag", "Hitler99"]) {
+  for (const bad of ["ab", "x".repeat(21), "Ünïcode", "GBuddy Admin", "n1gg3r", "big fag", "Hitler99",
+    "cheapsite.xyz", "cheap site . com", "site dot com", "visit www site", "5551234567", "555 123 4567"]) {
     const r = await call("POST", "/v1/name", { auth: user, body: { name: bad } });
     assert.equal(r.status, 400, bad);
   }
   const ok = await call("POST", "/v1/name", { auth: user, body: { name: "  Test   Pilot " } });
   assert.equal(ok.status, 200);
   assert.equal(ok.data.displayName, "Test Pilot");
+  // Ordinary names with dots or a few digits are fine.
+  for (const fine of ["Mr. Bean", "Gooner 2026", "Dot Matrix"]) {
+    assert.equal(checkDisplayName(fine).error, undefined, fine);
+  }
   // Whole words only: an ordinary word containing a short blocked word passes.
   // (Rename cooldown is ~2 s on the test server.)
   const soon = await call("POST", "/v1/name", { auth: user, body: { name: "Spicy Coconut" } });
@@ -244,8 +250,62 @@ test("leaderboards: level (by XP) and time watched, hidden users left out", asyn
   await call("POST", "/v1/hidden", { auth: hid, body: { hidden: false } });
   assert.ok(at(await board("level"), "Hid " + tag) >= 0, "back after un-hiding");
 
+  // The combined call the extension uses: both boards, plus your ranks when signed in.
+  const both = (await call("GET", "/v1/leaderboards", { auth: scr })).data;
+  assert.deepEqual(both.boards.level, await board("level"));
+  assert.deepEqual(both.boards.time, await board("time"));
+  assert.equal(both.me.time.rank, at(both.boards.time, "Scr " + tag) + 1);
+  const anon = (await call("GET", "/v1/leaderboards")).data;
+  assert.equal(anon.me, undefined, "no ranks without signing in");
+  assert.ok(Array.isArray(anon.boards.level));
+
   // A new user with no XP isn't on the board, and the board name is checked.
   const fresh = (await call("POST", "/v1/register", { ip: randomIp() })).data;
   assert.equal((await call("GET", "/v1/leaderboard/me", { auth: fresh })).data.level.rank, 0);
   assert.equal((await call("GET", "/v1/leaderboard?board=nope")).status, 400);
+});
+
+// Rolling windows need time from the past, so this puts rows straight into
+// the local test database (server/.wrangler/test-state) with wrangler.
+import { execSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import pathMod from "node:path";
+function sql(command) {
+  execSync(`npx wrangler d1 execute gbuddy --local --env test --persist-to .wrangler/test-state --command "${command}"`, {
+    cwd: pathMod.resolve(pathMod.dirname(fileURLToPath(import.meta.url)), ".."),
+    stdio: "pipe",
+    shell: true,
+  });
+}
+
+test("time boards: all time, rolling 7 days and rolling 24 hours", async () => {
+  const tag = Math.random().toString(36).slice(2, 7);
+  const u = (await call("POST", "/v1/register", { ip: randomIp() })).data;
+  assert.equal((await call("POST", "/v1/name", { auth: u, body: { name: "Roll " + tag } })).status, 200);
+  await earn(u, "video", 2); // now: counts in every window
+  const hour = Math.floor(Date.now() / 3600e3);
+  sql(`INSERT INTO hours (user_id, hour, seconds) VALUES ('${u.id}', ${hour - 30}, 100), ('${u.id}', ${hour - 200}, 1000)`);
+
+  const lb = (await call("GET", "/v1/leaderboards", { auth: u })).data;
+  const row = (b) => lb.boards[b].find((r) => r.name === "Roll " + tag);
+  assert.equal(row("time").seconds, 2, "all time comes from the running total");
+  assert.equal(row("time7d").seconds, 102, "7 days: now + 30 hours ago, not 200 hours ago");
+  assert.equal(row("time24h").seconds, 2, "24 hours: only now");
+  assert.equal(lb.me.time7d.seconds, 102);
+  assert.equal(lb.me.time24h.seconds, 2);
+  assert.equal(lb.me.time7d.rank, lb.boards.time7d.findIndex((r) => r.name === "Roll " + tag) + 1);
+  assert.ok(lb.me.time24h.of >= 1);
+
+  // Hidden: off every board, rank 0 everywhere.
+  await call("POST", "/v1/hidden", { auth: u, body: { hidden: true } });
+  const hid = (await call("GET", "/v1/leaderboards", { auth: u })).data;
+  for (const b of ["level", "time", "time7d", "time24h"]) {
+    assert.equal(hid.boards[b].find((r) => r.name === "Roll " + tag), undefined, b);
+    assert.equal(hid.me[b].rank, 0, b);
+  }
+  // Delete removes the hourly rows too (checked via a fresh ID's empty windows is
+  // indirect; here: the account and its boards rows are gone).
+  await call("POST", "/v1/delete", { auth: u });
+  const after = (await call("GET", "/v1/leaderboards")).data;
+  assert.equal(after.boards.time7d.find((r) => r.name === "Roll " + tag), undefined);
 });

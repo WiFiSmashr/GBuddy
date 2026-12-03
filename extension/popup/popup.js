@@ -432,7 +432,12 @@ $("showOnBoards").onchange = async (e) => {
 // ---------- Goon / Leaderboards tabs ----------
 
 let tab = localStorage.getItem("gbTab") === "board" ? "board" : "goon";
-let board = localStorage.getItem("gbBoard") === "time" ? "time" : "level";
+// Board shown: "level", or a time-watched window ("time" = all time,
+// "time7d" = last 7 days, "time24h" = last 24 hours).
+const RANGES = { time: "all time", time7d: "last 7 days", time24h: "last 24 hours" };
+let kind = localStorage.getItem("gbBoard") === "time" ? "time" : "level";
+let range = RANGES[localStorage.getItem("gbRange")] ? localStorage.getItem("gbRange") : "time";
+let board = kind === "level" ? "level" : range;
 const boardData = {}; // board -> { at, res }
 const boardLoading = {}; // board -> a request is out
 const MEDALS = ["🥇", "🥈", "🥉"];
@@ -448,7 +453,10 @@ function showTab(name) {
 
 // `quiet`: the once-a-second timer; only fetches (and redraws) when the data is a minute old.
 async function loadBoard(quiet) {
-  for (const b of document.querySelectorAll(".seg button")) b.classList.toggle("on", b.dataset.board === board);
+  board = kind === "level" ? "level" : range;
+  for (const b of document.querySelectorAll("#boardSeg button")) b.classList.toggle("on", b.dataset.board === kind);
+  for (const b of document.querySelectorAll("#rangeSeg button")) b.classList.toggle("on", b.dataset.range === range);
+  $("rangeSeg").hidden = kind !== "time";
   const have = boardData[board];
   if (quiet && have && Date.now() - have.at < 60000) return;
   if (have) renderBoard(have.res);
@@ -478,14 +486,21 @@ function renderBoard(res) {
     return;
   }
   const me = res.me;
-  const isTime = res.board === "time";
+  const isTime = res.board !== "level";
+  const when = RANGES[res.board] || "all time";
   const value = (r) => (isTime ? GB.formatShortDuration(r.seconds) : "Lv " + r.level);
   const detail = (r) => (isTime ? "Lv " + r.level : fmtXp(r.xp) + " XP");
 
   const meBox = $("boardMe");
   if (!me) meBox.textContent = "Connecting to the server…";
   else if (me.hidden) meBox.textContent = "🙈 You're hidden from the leaderboards (Settings → Account).";
-  else if (!me.rank) meBox.textContent = isTime ? "Watch something to get on this board." : "Earn some XP to get on this board.";
+  else if (!me.rank) {
+    meBox.textContent = !isTime
+      ? "Earn some XP to get on this board."
+      : res.board === "time"
+      ? "Watch something to get on this board."
+      : "Nothing watched in the " + when + " yet.";
+  }
   else {
     meBox.replaceChildren();
     const b = document.createElement("b");
@@ -496,7 +511,7 @@ function renderBoard(res) {
   if (!res.rows.length) {
     const li = document.createElement("li");
     li.className = "empty";
-    li.textContent = "Nobody on this board yet.";
+    li.textContent = res.board === "time7d" || res.board === "time24h" ? "Nobody has watched anything in the " + when + "." : "Nobody on this board yet.";
     list.replaceChildren(li);
   } else {
     list.replaceChildren(
@@ -521,14 +536,22 @@ function renderBoard(res) {
     );
   }
   $("boardNote").textContent =
-    "Top " + res.rows.length + " · all time · updated " + new Date(res.updatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    "Top " + res.rows.length + " · " + (isTime ? when : "all time") + " · updated " +
+    new Date(res.updatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
 for (const b of document.querySelectorAll(".tabs .tab")) b.onclick = () => showTab(b.dataset.tab);
-for (const b of document.querySelectorAll(".seg button")) {
+for (const b of document.querySelectorAll("#boardSeg button")) {
   b.onclick = () => {
-    board = b.dataset.board;
-    localStorage.setItem("gbBoard", board);
+    kind = b.dataset.board;
+    localStorage.setItem("gbBoard", kind);
+    loadBoard();
+  };
+}
+for (const b of document.querySelectorAll("#rangeSeg button")) {
+  b.onclick = () => {
+    range = b.dataset.range;
+    localStorage.setItem("gbRange", range);
     loadBoard();
   };
 }

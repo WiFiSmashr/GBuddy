@@ -42,4 +42,10 @@ check(ranks.status === 200 && ranks.data.level.rank === 0, "own rank (0 XP = not
 const hid = await call("POST", "/v1/hidden", auth, { hidden: true });
 check(hid.status === 200 && hid.data.hidden === true, "hide from leaderboards");
 check((await call("POST", "/v1/delete", auth, {})).status === 200, "delete");
-check((await call("GET", "/v1/me", auth)).status === 401, "deleted ID gone");
+// (Checked with a clicked action: the 3 automatic calls a minute for this ID are used up above.)
+check((await call("POST", "/v1/hidden", auth, { hidden: false })).status === 401, "deleted ID gone");
+const lbs = await call("GET", "/v1/leaderboards");
+check(lbs.status === 200 && Array.isArray(lbs.data.boards.level), "combined leaderboards");
+check(Array.isArray(lbs.data.boards.time7d) && Array.isArray(lbs.data.boards.time24h), "7-day and 24-hour boards");
+const over = await call("GET", "/v1/me", auth);
+check(over.status === 429 && over.data.error === "rate_limited", "4th automatic call in a minute is refused (rate limit on)");

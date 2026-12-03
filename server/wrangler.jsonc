@@ -20,7 +20,39 @@
     "REGISTER_LIMIT_PER_DAY": "10",
     // How long a leaderboard page is reused before reading the database again.
     "LEADERBOARD_CACHE_SECONDS": "60"
-  }
+  },
+  // Request limits (see "rate limits" in src/index.js). Period is 10 or 60 s.
+  "ratelimits": [
+    // Per ID, automatic calls: a heartbeat (or profile refresh), the
+    // leaderboards and room for one more, each once a minute = 3.
+    { "name": "RL_POLL", "namespace_id": "1001", "simple": { "limit": 3, "period": 60 } },
+    // Per ID, things you click (start/end session, name, hide, delete).
+    { "name": "RL_ACTION", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+    // Per network address, all requests. People on one network share it.
+    { "name": "RL_NETWORK", "namespace_id": "1003", "simple": { "limit": 120, "period": 60 } }
+  ],
   // IP_SALT is a secret (`wrangler secret put IP_SALT`), used to hash network
   // addresses for the sign-up limit so raw IPs are never stored.
+
+  "env": {
+    // Automated tests (`wrangler dev --env test`): same server, high request
+    // limits so the test suite can run fast. Never deployed.
+    "test": {
+      "d1_databases": [
+        { "binding": "DB", "database_name": "gbuddy", "database_id": "550a6477-f011-4a63-849a-127475df5bd6", "migrations_dir": "migrations" }
+      ],
+      "vars": {
+        "MIN_HEARTBEAT_SECONDS": "1",
+        "MAX_HEARTBEAT_SECONDS": "600",
+        "NAME_COOLDOWN_DAYS": "0.00002",
+        "REGISTER_LIMIT_PER_DAY": "3",
+        "LEADERBOARD_CACHE_SECONDS": "0"
+      },
+      "ratelimits": [
+        { "name": "RL_POLL", "namespace_id": "2001", "simple": { "limit": 1000, "period": 10 } },
+        { "name": "RL_ACTION", "namespace_id": "2002", "simple": { "limit": 1000, "period": 10 } },
+        { "name": "RL_NETWORK", "namespace_id": "2003", "simple": { "limit": 1000, "period": 10 } }
+      ]
+    }
+  }
 }

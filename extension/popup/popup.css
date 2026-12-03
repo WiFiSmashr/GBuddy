@@ -124,3 +124,6 @@ ol.board .val small { display: block; font-weight: 400; color: var(--muted); fon
 ol.board .empty { display: block; color: var(--muted); text-align: center; padding: 16px 0; }
 #boardNote { margin-top: 8px; text-align: center; }
 .hide-row { margin: 6px 0; }
+.seg.sub { margin-top: 6px; padding: 2px; }
+.seg.sub button { padding: 4px; font-size: 11px; }
+.seg.sub button.on { background: rgba(139, 92, 246, .35); }
