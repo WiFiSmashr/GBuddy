@@ -187,3 +187,18 @@ test("advanced stats: the number of sessions kept is a setting; lowering it dele
   assert.equal(st.profile.advancedKeep, 0);
   assert.equal(st.advancedCount, 5);
 });
+
+test("web pages can't ask for the recovery code, a reset or a new server", async () => {
+  const ext = makeExtension();
+  await ext.send({ type: "confirmAge" });
+  const page = { tab: Object.assign({}, ext.tab, { url: "https://example.com/" }), frameId: 0, url: "https://example.com/" };
+  for (const type of ["getRecoveryCode", "resetAll", "restore", "setServerUrl", "setAdvanced", "getState"]) {
+    const r = await ext.send({ type, code: "GB1-1234567890-" + "x".repeat(40), url: "https://evil.example" }, page);
+    assert.equal(r.error, "Not allowed from a web page.", type);
+  }
+  // The popup (no tab) still can.
+  const code = await waitFor(async () => (await ext.send({ type: "getRecoveryCode" })).code);
+  assert.match(code, /^GB1-\d{10}-/);
+  // Content-script messages still work from a page.
+  assert.ok((await ext.send({ type: "classify", isTop: true }, page)).kind);
+});

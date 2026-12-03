@@ -39,6 +39,9 @@
             xpPerSec: 0.1, capped: false, match: "reddit: NSFW r/examplesub" },
         },
       };
+      // #season: open on the Season leaderboard.
+      if (location.hash.includes("season")) { localStorage.setItem("gbTab", "board"); localStorage.setItem("gbBoard", "season"); }
+      else if (location.hash.includes("readme")) localStorage.setItem("gbTab", "goon");
       // #idle: no session running.
       if (location.hash.includes("idle")) fake.session = null;
       // #readme: no debug card (for README screenshots).
@@ -53,6 +56,14 @@
       window.sentMessages = [];
       window.chrome = { runtime: { sendMessage: async (m) => {
         sentMessages.push(m);
+        if (m.type === "leaderboard" && m.board === "season") {
+          // This week's league (Gold), with the top 2 moving up and the bottom 2 moving down.
+          const names = ["NightOwl", "Sir Clicksalot", "TestUser", "Anonymous", "quiet_one", "Marathoner", "Anonymous", "late_starter", "Anonymous", "Lurker"];
+          const rows = names.map((name, i) => ({ rank: i + 1, name, xp: 90000 / (i + 1), level: 30 - i * 2, seasonXp: Math.round(4200 / (i + 1.2)),
+            seconds: 0, streak: 0, bestStreak: 0, bestSession: 0, ...(i < 3 ? { medal: i + 1 } : {}), ...(i === 4 ? { dev: true } : {}) }));
+          return { board: "season", league: 2, rows, updatedAt: now, season: { id: "2026-11-30", startsAt: now - 3 * 86400e3, endsAt: now + 3 * 86400e3 + 5 * 3600e3 },
+            medal: 3, othersLive: 7, me: { hidden: false, rank: 3, of: 10, xp: rows[2].seasonXp, league: 2, up: 2, down: 2, moved: 1 } };
+        }
         if (m.type === "leaderboard") {
           const names = ["NightOwl", "Anonymous", "TestUser", "Sir Clicksalot", "Anonymous", "quiet_one", "Marathoner", "Anonymous"];
           const rows = names.map((name, i) => ({ rank: i + 1, name, xp: 90000 / (i + 1), level: Math.floor(Math.sqrt(90000 / (i + 1) / 27)) + 1,
@@ -65,7 +76,7 @@
             ...(i === 5 ? { dev: true } : {}) }));
           if (location.hash === "#hidden") return { board: m.board, rows, updatedAt: now, me: { hidden: true, rank: 0, of: 812 } };
           // #alone: nobody else gooning (gray dot).
-          return { board: m.board, rows, updatedAt: now, medal: 3, dev: location.hash === "#dev", othersLive: location.hash.includes("alone") ? 0 : 7, me: { hidden: false, rank: 3, of: 812, xp: rows[2].xp, level: rows[2].level, seconds: rows[2].seconds, streak: rows[2].streak, bestStreak: rows[2].bestStreak, bestSession: rows[2].bestSession, weekSession: rows[2].weekSession } };
+          return { board: m.board, rows, updatedAt: now, medal: 3, dev: location.hash === "#dev", othersLive: location.hash.includes("alone") ? 0 : 7, season: { league: 2, rank: 3, moved: 1 }, me: { hidden: false, rank: 3, of: 812, xp: rows[2].xp, level: rows[2].level, seconds: rows[2].seconds, streak: rows[2].streak, bestStreak: rows[2].bestStreak, bestSession: rows[2].bestSession, weekSession: rows[2].weekSession } };
         }
         if (m.type === "confirmAge") { fake.profile.ageConfirmed = true; fake.profile.namePrompt = true; }
         if (m.type === "dismissNamePrompt") fake.profile.namePrompt = false;

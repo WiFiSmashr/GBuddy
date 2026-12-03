@@ -7,7 +7,9 @@
   // ---------- XP and levels (placeholder numbers from the plan) ----------
 
   const SECONDS_PER_XP = 10;           // 1 XP per 10 s of verified watch time
-  const DAILY_BASE_CAP_SECONDS = 86400; // 24 h of base XP per UTC day
+  // 12 h of base XP per day. A real person rarely gets near it; a script that
+  // sends heartbeats around the clock hits it every day (see "flagged" on the server).
+  const DAILY_BASE_CAP_SECONDS = 12 * 3600;
   const STREAK_MIN_SECONDS = 300;       // 5 min makes a day count for the streak
   // Index = streak day (1..7). Day 7 and beyond pay 2x.
   const STREAK_MULTIPLIERS = [1, 1, 1.1, 1.2, 1.4, 1.6, 1.8, 2];
@@ -56,9 +58,61 @@
     return { level, floor, next, fraction: (xp - floor) / (next - floor) };
   }
 
-  // UTC date key, days split at UTC midnight.
-  function dayKey(ms) {
-    return new Date(ms).toISOString().slice(0, 10);
+  // Date key "YYYY-MM-DD". `offsetMin` = minutes east of UTC (the user's
+  // time zone, e.g. -300 for New York in winter), so days split at the user's
+  // own midnight. Without it, days split at UTC midnight.
+  function dayKey(ms, offsetMin) {
+    return new Date(ms + (Number(offsetMin) || 0) * 60000).toISOString().slice(0, 10);
+  }
+
+  // This device's offset in minutes east of UTC at `ms`.
+  function localOffset(ms) {
+    return -new Date(ms === undefined ? Date.now() : ms).getTimezoneOffset();
+  }
+
+  // Valid time zone offsets: UTC-12:00 to UTC+14:00.
+  function validOffset(n) {
+    return Number.isInteger(n) && n >= -720 && n <= 840;
+  }
+
+  // ---------- Seasons and leagues ----------
+  // A season is one week, Monday 00:00 UTC to the next Monday, the same for
+  // everyone. Each user plays in a league; at the end of a season the top 20%
+  // of each league (by XP earned that week) move up one league, the bottom 20%
+  // move down, and anyone who earned nothing that week also moves down.
+  const SEASON_MS = 7 * 86400000;
+  const LEAGUES = [
+    { emoji: "🟫", name: "Bronze" },
+    { emoji: "⬜", name: "Silver" },
+    { emoji: "🟨", name: "Gold" },
+    { emoji: "💠", name: "Platinum" },
+    { emoji: "💎", name: "Diamond" },
+  ];
+  const LEAGUE_MOVE_FRACTION = 0.2;
+
+  // Start (ms) of the season that contains `ms`.
+  function seasonStart(ms) {
+    const d = new Date(ms);
+    const midnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+    const sinceMonday = (d.getUTCDay() + 6) % 7; // Monday = 0
+    return midnight - sinceMonday * 86400000;
+  }
+
+  // Season id: the date of its Monday, e.g. "2026-11-30".
+  function seasonKey(ms) {
+    return new Date(seasonStart(ms)).toISOString().slice(0, 10);
+  }
+
+  function leagueInfo(league) {
+    const i = Math.min(LEAGUES.length - 1, Math.max(0, Math.floor(league) || 0));
+    return Object.assign({ index: i }, LEAGUES[i]);
+  }
+
+  // How many of a league's `n` players move up / down at the end of the season.
+  function leagueMoves(league, n) {
+    const top = league >= LEAGUES.length - 1 ? 0 : Math.ceil(n * LEAGUE_MOVE_FRACTION);
+    const bottom = league <= 0 ? 0 : Math.floor(n * LEAGUE_MOVE_FRACTION);
+    return { up: Math.min(top, n), down: Math.min(bottom, Math.max(0, n - top)) };
   }
 
   function prevDayKey(key) {
@@ -414,8 +468,19 @@
     return ev ? Math.max(1, ev.multiplier || 1) : 1;
   }
 
-  // Server side: the multiplier for an event the client named, only if the
-  // rules file has that domain on `today`.
+  // Server side: the multiplier for an event the client named by its `id`
+  // (rules file events: { id, domain, date, multiplier }), only if the rules
+  // file has that event on `today`. The extension sends the id, never the domain.
+  function eventMultiplierById(id, rules, today) {
+    let best = 1;
+    if (!id) return best;
+    for (const ev of rules.events || []) {
+      if (ev.id && ev.id === id && ev.date === today) best = Math.max(best, ev.multiplier || 1);
+    }
+    return best;
+  }
+
+  // Older extension copies named the event by its domain.
   function eventMultiplierByDomain(domain, rules, today) {
     let best = 1;
     if (!domain) return best;
@@ -946,7 +1011,16 @@
     xpForLevel,
     levelProgress,
     dayKey,
+    localOffset,
+    validOffset,
     prevDayKey,
+    SEASON_MS,
+    LEAGUES,
+    LEAGUE_MOVE_FRACTION,
+    seasonStart,
+    seasonKey,
+    leagueInfo,
+    leagueMoves,
     streakDayFor,
     currentStreak,
     combinedMultiplier,
@@ -961,6 +1035,7 @@
     eventMultiplierFor,
     eventFor,
     eventMultiplierByDomain,
+    eventMultiplierById,
     cleanKeywords,
     cleanTag,
     termsForVideo,
