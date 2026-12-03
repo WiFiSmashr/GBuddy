@@ -23,9 +23,19 @@
 ## How it works
 
 1. **Start a session.** Open the Goon Buddy popup and click **Start Goon Sesh**.
+
+   <p align="center">
+     <img src="docs/screenshots/0-start-sesh.png" width="328" alt="The top of the Goon tab: name, level, XP bar, streak goal and the Start Goon Sesh button">
+   </p>
+
 2. **Watch or browse.** On a supported adult site, a playing video earns XP at the full rate.
    Actively browsing (scrolling, clicking through galleries, reading comics) earns half the rate.
    Ads, hover previews and pages that aren't adult content earn nothing.
+
+   <p align="center">
+     <img src="docs/screenshots/1-goon-tab.png" width="328" alt="The Goon tab during a session: level, XP bar, streak goal and live session stats">
+   </p>
+
 3. **Level up.** XP raises your level, and each level has its own [title](#level-titles). Watching at least 5 minutes a day, several days in a row,
    builds a streak that multiplies your XP. A session ends by itself after 15 minutes with nothing counted, and you get
    a short summary of it, titled by its length: 💨 Speedrun (under 5 min), 🏃 Solid effort (up to
@@ -33,7 +43,9 @@
    👑 Goon God (over 6 h). Click **📋 Copy** on a summary to paste it anywhere and show off your
    session to your friends.
 
-   <img src="docs/screenshots/2-session-summary.png" width="328" alt="Example post-session summary: Endurance mode, 48 minutes, 6 videos, 2 comics, +2,880 XP and the top tags">
+   <p align="center">
+     <img src="docs/screenshots/2-session-summary.png" width="328" alt="Example post-session summary: Endurance mode, 48 minutes, 6 videos, 2 comics, +2,880 XP and the top tags">
+   </p>
 
 4. **Climb the leaderboards.** The **🏆 Leaderboards** tab shows the top 10 by **Level**, by
    **Time watched** (all time, the last 7 days and the last 24 hours), by **Streak** (current and
@@ -42,11 +54,9 @@
    stay **Anonymous**; you can change it any time in Settings. You can also hide yourself from the
    boards entirely.
 
-<p align="center">
-  <img src="docs/screenshots/1-goon-tab.png" width="300" alt="The Goon tab during a session: level, XP bar, streak goal and live session stats">
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/3-leaderboards.png" width="300" alt="The Level leaderboard with gold, silver and bronze names and level titles">
-</p>
+   <p align="center">
+     <img src="docs/screenshots/3-leaderboards.png" width="328" alt="The Level leaderboard with gold, silver and bronze names and level titles">
+   </p>
 
 ## Ranks
 

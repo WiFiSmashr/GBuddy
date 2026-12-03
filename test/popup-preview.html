@@ -39,6 +39,8 @@
             xpPerSec: 0.1, capped: false, match: "reddit: NSFW r/examplesub" },
         },
       };
+      // #idle: no session running.
+      if (location.hash.includes("idle")) fake.session = null;
       // #readme: no debug card (for README screenshots).
       if (!location.hash.includes("readme")) fake.profile.debug = true;
       // #many: 23 past sessions, so the list shows 10 and a "Show all" button.
