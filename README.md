@@ -266,8 +266,8 @@ The popup has two tabs: **Goon** (everything above) and **🏆 Leaderboards**, w
 - **⏱️ Time watched:** ranked by total counted time, independent of XP (streak and event bonuses
   don't change it; browsing time counts as time, at its full length).
 
-Each board shows the top 100 (display name or "Anonymous", never IDs) and your own rank, even
-outside the top 100. Boards refresh about once a minute. Everyone with XP is listed by default;
+Each board shows the top 10 (display name or "Anonymous", never IDs) and your own rank, even
+outside the top 10. Boards refresh about once a minute. Everyone with XP is listed by default;
 Settings → Account → **Show me on the leaderboards** off hides you from both boards while you keep
 earning XP and levels.
 
@@ -318,7 +318,7 @@ short limits), then run `npm.cmd test` in `server/`. It covers the API and also 
 | `POST /v1/name` | Set or clear the display name |
 | `POST /v1/session/start`, `/v1/session/end` | Open or close the one active session |
 | `POST /v1/heartbeat` | Seconds since the last heartbeat; answers with the new totals |
-| `GET /v1/leaderboard?board=level\|time` | Top 100 of a board (no sign-in needed) |
+| `GET /v1/leaderboard?board=level\|time` | Top 10 of a board (no sign-in needed) |
 | `GET /v1/leaderboard/me` | Your rank on both boards |
 | `POST /v1/hidden` | Hide from or show on the leaderboards |
 | `POST /v1/delete` | Delete this ID and its data |

@@ -1061,7 +1061,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return Object.assign(await popupState(), { nameOk: true });
       }
       case "leaderboard": {
-        // One board (top 100) plus your own place on it.
+        // One board (top 10) plus your own place on it.
         await load();
         const board = msg.board === "time" ? "time" : "level";
         const [list, mine] = await Promise.all([

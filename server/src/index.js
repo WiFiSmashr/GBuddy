@@ -291,7 +291,7 @@ const BOARDS = {
   level: { col: "xp" },
   time: { col: "seconds" },
 };
-const BOARD_SIZE = 100;
+const BOARD_SIZE = 10;
 const boardCache = new Map(); // board -> { at, body }: per server instance, saves database reads
 
 async function leaderboard(url, env) {
