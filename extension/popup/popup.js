@@ -35,6 +35,7 @@ function render(v) {
   $("barFill").style.width = Math.min(100, p.fraction * 100).toFixed(1) + "%";
   $("xpText").textContent = fmtXp(v.profile.xp) + " XP";
   $("nextText").textContent = fmtXp(p.next - v.profile.xp) + " to level " + (p.level + 1);
+  renderGoal(v.today ? v.today.seconds : 0);
   $("streak").textContent =
     "🔥 " + v.streak + "-day streak · " + v.multiplier.toFixed(1).replace(/\.0$/, "") + "x today";
 
@@ -159,6 +160,24 @@ function renderAccount(v) {
   $("serverRow").hidden = !v.profile.debug;
   if (document.activeElement !== $("serverUrl")) $("serverUrl").value = a.customUrl ? a.url : "";
   $("serverUrl").placeholder = a.customUrl ? "" : a.url;
+}
+
+// Daily streak goal bar: STREAK_MIN_SECONDS (5 min) of counted time today
+// (UTC day). Full once reached, and stays full until the day turns, when
+// today's seconds start again from 0 and the bar empties.
+function renderGoal(seconds) {
+  const goal = GB.STREAK_MIN_SECONDS;
+  const done = seconds >= goal;
+  $("goalFill").style.width = Math.min(100, (seconds / goal) * 100).toFixed(1) + "%";
+  $("goalBar").classList.toggle("done", done);
+  const mins = (s) => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+  $("goalText").textContent = done
+    ? "✅ Today's streak goal done"
+    : "🔥 Streak goal: " + mins(seconds) + " / " + mins(goal);
+  const next = new Date(new Date(GB.dayKey(Date.now()) + "T00:00:00Z").getTime() + 86400000);
+  $("goalNext").textContent = done
+    ? "next goal " + next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : mins(goal - seconds) + " to go";
 }
 
 function setMsg(id, text, ok) {

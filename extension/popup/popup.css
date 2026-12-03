@@ -27,6 +27,9 @@ header { display: flex; justify-content: space-between; align-items: center; mar
 .level b { font-size: 22px; }
 .bar { height: 8px; background: var(--card); border-radius: 4px; overflow: hidden; }
 #barFill { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .3s; }
+.bar.goal { height: 5px; margin-top: 8px; }
+#goalFill { height: 100%; width: 0; background: linear-gradient(90deg, #f97316, #facc15); transition: width .3s; }
+.bar.goal.done #goalFill { background: linear-gradient(90deg, #22c55e, #4ade80); }
 button {
   background: var(--card); color: var(--text); border: 1px solid #3a3150;
   border-radius: 6px; padding: 5px 9px; font: inherit; cursor: pointer;
