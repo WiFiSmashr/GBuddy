@@ -119,6 +119,8 @@ async function classifyTab(url, isTop, frameUrl) {
   const c = GB.classifyUrl(url, r, state.overrides, {
     nsfwSubs: await nsfwSubMap(),
     subCheckFail: Object.fromEntries(subCheckFail),
+    nsfwChannels: await nsfwChannelMap(),
+    channelCheckFail: Object.fromEntries(channelCheckFail),
   });
   const out = {
     kind: c.kind,
@@ -139,6 +141,7 @@ async function classifyTab(url, isTop, frameUrl) {
     out.scrollKind = c.scrollKind;
   }
   if (c.subreddit) out.subreddit = c.subreddit;
+  if (c.channelId) out.channelId = c.channelId;
   if (c.checkSubreddit) {
     out.checkSubreddit = c.checkSubreddit;
     out.redditPlatform = (r.platforms && r.platforms.reddit) || {};
@@ -177,6 +180,29 @@ async function setSubredditNsfw(sub, over18, how) {
   nsfwSubs[sub] = { over18, at: Date.now(), how: String(how || "").slice(0, 120) };
   subCheckFail.delete(sub);
   await chrome.storage.local.set({ nsfwSubs });
+}
+
+// ---------- Discord age-restricted channel cache ----------
+// channel id -> { nsfw, at }, from Discord's own channel data (read in the page
+// by page/discord-reader.js). Re-checked after a week, like subreddits.
+let nsfwChannels = null;
+const channelCheckFail = new Map(); // channel id -> why the last check couldn't decide
+
+async function nsfwChannelMap() {
+  if (!nsfwChannels) nsfwChannels = (await chrome.storage.local.get("nsfwChannels")).nsfwChannels || {};
+  const out = {};
+  const now = Date.now();
+  for (const [id, v] of Object.entries(nsfwChannels)) if (now - v.at < NSFW_TTL_MS) out[id] = v.nsfw;
+  return out;
+}
+
+async function setChannelNsfw(id, nsfw) {
+  await nsfwChannelMap();
+  id = String(id || "");
+  if (!/^\d{5,25}$/.test(id) || typeof nsfw !== "boolean") return;
+  nsfwChannels[id] = { nsfw, at: Date.now() };
+  channelCheckFail.delete(id);
+  await chrome.storage.local.set({ nsfwChannels });
 }
 
 // Fallback lookup from the background worker (the extension's own request to
@@ -472,7 +498,8 @@ async function creditTick(msg, sender) {
     mode: gifVideo
       ? "GIF-site video"
       : isScroll
-      ? { reddit: "subreddit", site: "site", gif: "GIF site", comic: "comic" }[scrollKind] + " browsing"
+      ? ({ reddit: "subreddit", site: "site", gif: "GIF site", comic: "comic", x: "X adult post", bluesky: "Bluesky labeled post", tumblr: "Tumblr labeled post", discord: "Discord channel" }[scrollKind] ||
+          scrollKind) + " browsing"
       : "video",
     streakDay,
     streakMult: GB.STREAK_MULTIPLIERS[Math.min(7, Math.max(1, streakDay))],
@@ -489,7 +516,7 @@ async function creditTick(msg, sender) {
   state.profile.xp += got.xp;
   s.seconds += got.seconds;
   s.xp += got.xp;
-  s.lastPlaybackAt = now;
+  s.lastPlaybackAt = now; // any counted second (video or browsing) keeps the session alive
 
   const meta = tabMeta.get(tab.id) || {};
   const isTopFrame = sender.frameId === 0;
@@ -550,6 +577,14 @@ async function popupState() {
       activitySeconds: c.scroll ? c.scroll.activitySeconds : c.activitySeconds,
       scrollKind: c.scrollKind || null,
       subreddit: c.subreddit || null,
+      // Sites where the site itself decides what's adult (X, Bluesky, Tumblr,
+      // Reddit, Discord): the rules file's disclaimer explaining what GBuddy looks for.
+      disclaimer: (() => {
+        for (const p of Object.values((rules && rules.platforms) || {})) {
+          if (p && p.disclaimer && (p.hosts || []).some((h) => GB.hostMatches(host, h))) return p.disclaimer;
+        }
+        return null;
+      })(),
       lastMatch: tabMatch.get(tab.id) || null,
       // An ad skipped in the last 6 s on this tab.
       adSkip: (() => {
@@ -618,6 +653,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case "subredditNsfw":
         await setSubredditNsfw(msg.sub, msg.over18, msg.how);
         return true;
+      case "discordChannelNsfw":
+        await setChannelNsfw(msg.channelId, msg.nsfw);
+        return true;
+      case "discordCheckFailed": {
+        const id = String(msg.channelId || "");
+        if (/^\d{5,25}$/.test(id)) channelCheckFail.set(id, String(msg.detail || "unknown").slice(0, 200));
+        return true;
+      }
       case "subredditLookup":
         return lookupSubreddit(msg.sub);
       case "subredditCheckFailed": {
@@ -709,7 +752,8 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
   }
 });
 
-// Auto-end after 15 minutes with no explicit playback.
+// Auto-end after 15 minutes with nothing counted: no video and no browsing
+// activity. lastPlaybackAt is updated by every counted second of either kind.
 chrome.alarms.create("idle-check", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(async (a) => {
   if (a.name !== "idle-check") return;

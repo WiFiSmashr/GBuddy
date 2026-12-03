@@ -14,6 +14,30 @@
       "js": ["lib/core.js", "content.js"],
       "all_frames": true,
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://x.com/*", "https://twitter.com/*", "https://mobile.x.com/*", "https://mobile.twitter.com/*"],
+      "js": ["page/x-reader.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://bsky.app/*"],
+      "js": ["page/bsky-reader.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://www.tumblr.com/*", "https://*.tumblr.com/*"],
+      "js": ["page/tumblr-reader.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://discord.com/*", "https://ptb.discord.com/*", "https://canary.discord.com/*"],
+      "js": ["page/discord-reader.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
     }
   ],
   "icons": {

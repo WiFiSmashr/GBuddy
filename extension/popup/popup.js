@@ -49,7 +49,8 @@ function render(v) {
     $("sXp").textContent = fmtXp(s.xp);
     const last = s.lastPlaybackAt || s.startedAt;
     const leftMin = Math.max(0, Math.ceil((GB.SESSION_IDLE_MS - (Date.now() - last)) / 60000));
-    $("sIdle").textContent = "Auto-ends after " + leftMin + " more min without explicit playback.";
+    $("sIdle").textContent =
+      "Auto-ends after " + leftMin + " more min with nothing counting (no video, no scrolling or browsing).";
     const ol = $("topTerms");
     ol.replaceChildren(
       ...(s.top.length
@@ -68,7 +69,9 @@ function render(v) {
     const rate = (pg.multiplier || 0.5) + "x while you keep scrolling (every " + (pg.activitySeconds || 30) + " s)";
     const labels = {
       explicit: "✅ Explicit: videos count fully; browsing counts at " + rate,
-      post: "🔎 Mixed platform: counts per post",
+      post: pg.multiplier
+        ? "🔎 Adult-flagged posts only: their videos count fully; browsing while one is on screen at " + rate
+        : "🔎 Mixed platform: counts per post",
       comic:
         (pg.scrollKind === "gif" ? "🎞️ GIF site: videos count fully; GIFs and browsing at " : "📖 Comic site: counts at ") + rate,
       none: "⛔ Not explicit: never counts",
@@ -76,10 +79,15 @@ function render(v) {
     status.textContent =
       pg.kind === "explicit" && pg.subreddit
         ? "✅ NSFW subreddit: videos count fully; browsing counts at " + rate
+        : pg.kind === "explicit" && pg.scrollKind === "discord"
+        ? "✅ Age-restricted Discord channel: videos count fully; browsing counts at " + rate
         : labels[pg.kind];
     status.className = "status-" + pg.kind;
     $("pageRule").textContent =
       "Rule: " + pg.rule + (pg.lastMatch ? " · last counted: " + pg.lastMatch : "");
+    // Sites where the site itself decides what's adult: show what GBuddy looks for.
+    $("platformNote").hidden = !pg.disclaimer;
+    $("platformNote").textContent = pg.disclaimer ? "ℹ️ " + pg.disclaimer : "";
     $("adNote").hidden = !pg.adSkip;
     $("adNote").textContent = pg.adSkip ? "🚫 Ad playing, not counted (" + pg.adSkip + ")" : "";
     $("ovHost").textContent = pg.host || "this page";

@@ -1,0 +1,15 @@
+{
+  "_note": "Made-up sample shaped like Tumblr's web data (post objects with id/blogName). The label field names are GBuddy's guesses, not confirmed Tumblr fields. Not real data.",
+  "response": {
+    "timeline": {
+      "elements": [
+        { "objectType": "post", "id": "71000000001", "blogName": "sampleone",
+          "communityLabels": { "hasCommunityLabel": true, "categories": ["sexual_themes"] } },
+        { "objectType": "post", "id": "71000000002", "blogName": "sampletwo",
+          "communityLabels": { "hasCommunityLabel": true, "categories": ["drug_use"] } },
+        { "objectType": "post", "id": "71000000003", "blogName": "samplethree", "classification": "nsfw" },
+        { "objectType": "post", "id": "71000000004", "blogName": "samplefour" }
+      ]
+    }
+  }
+}

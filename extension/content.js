@@ -119,11 +119,17 @@
     send({ type: "adSeen", reason });
   }
 
-  // ---------- Scroll credit: comic sites, GIF sites, NSFW subreddits ----------
-  // Time counts only while the user has scrolled within the last
-  // `activitySeconds` (30 s). Opening a page counts as activity, so the
-  // first 30 s of a new page count before the first scroll.
-  let lastScrollAt = Date.now();
+  // ---------- Browsing credit: all adult pages without a video playing ----------
+  // Time counts only while the user has been active on the page within the
+  // last `activitySeconds` (30 s). Active means either:
+  //  - the page (or a scrolling part of it) moved, by any means: mouse wheel,
+  //    arrow/Page/Space keys, dragging the scrollbar, touch swipes; or
+  //  - the user directly interacted: a click or tap, a key press, or the wheel
+  //    (e.g. clicking "next" in a gallery, or arrow keys in an image viewer).
+  // Mouse movement alone doesn't count (a mouse jiggler could fake it), and
+  // input events faked by the page's own scripts are ignored (isTrusted).
+  // Opening a page counts as activity, so the first 30 s of a new page count.
+  let lastScrollAt = Date.now(); // last activity of any of the kinds above
   let scrollDepth = 0; // 0..1, how far down the page (or its main scroller)
   window.addEventListener(
     "scroll",
@@ -136,21 +142,38 @@
     },
     { capture: true, passive: true }
   );
+  for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
+    window.addEventListener(
+      type,
+      (e) => {
+        if (e.isTrusted) lastScrollAt = Date.now();
+      },
+      { capture: true, passive: true }
+    );
+  }
 
   function scrollTick() {
     if (!isTop) return; // the page itself is what's being scrolled; ignore frames
     const s = config.scroll || config; // comic/GIF sites carry the settings at the top level
     if (Date.now() - lastScrollAt > (s.activitySeconds || 30) * 1000) return;
+    // What's being browsed, as one item per session: a subreddit, a Discord
+    // channel, an X timeline/profile, or a comic/site page.
     const sub = config.subreddit;
+    const ch = config.channelId;
+    let item;
+    if (sub) item = { key: "reddit:r/" + sub, title: "r/" + sub, url: location.origin + "/r/" + sub + "/", tags: [] };
+    else if (ch) item = { key: "discord:" + ch, title: "#" + (discordNames.get(ch) || "channel"), url: location.href, tags: [] };
+    else if (config.kind === "post")
+      item = { key: config.platformName + ":" + location.pathname, title: "Adult posts on " + location.hostname, url: location.href, tags: [] };
+    else item = { key: GB.comicKeyFor(location.href), title: pageTitle(), url: location.href, tags: pageTags() };
     send({
       type: "tick",
       scroll: true,
       scrollKind: config.scrollKind || "comic",
-      // A subreddit is one item per session; comic/GIF pages one per comic.
-      videoKey: sub ? "reddit:r/" + sub : GB.comicKeyFor(location.href),
-      title: sub ? "r/" + sub : pageTitle(),
-      tags: sub ? [] : pageTags(),
-      url: sub ? location.origin + "/r/" + sub + "/" : location.href,
+      videoKey: item.key,
+      title: item.title,
+      tags: item.tags,
+      url: item.url,
       scrollDepth,
       match: config.rule,
     });
@@ -267,15 +290,131 @@
 
   // Post-based platforms (X, Bluesky, ...): find the post around the video.
   function postFor(video, p) {
-    const post = p.postSelector ? video.closest(p.postSelector) : null;
-    if (!post) return null;
+    const post = p.postSelector ? GB.closestComposed(video, p.postSelector) : null;
+    return post ? postInfo(post, p) : null;
+  }
+
+  function postInfo(post, p) {
     const textEl = p.textSelector ? post.querySelector(p.textSelector) : null;
     const text = textOf(textEl || post);
     const link = post.querySelector("a[href*='/status/'], a[href*='/post/']");
     const key = location.hostname + ":" + (link ? link.getAttribute("href") : text.slice(0, 120));
     const hashtags = (text.match(/#[\p{L}\p{N}_]+/gu) || []).map((t) => t.slice(1));
-    return { text, key, hashtags, url: link ? link.href : location.href };
+    // Every tweet id in the post (the tweet itself and any quoted tweet).
+    // Every post id in the post (the post itself and any quoted/reblogged
+    // one), using the platform's idPattern on the post's links, plus any
+    // data-id attribute.
+    const ids = [];
+    let re = null;
+    try {
+      re = new RegExp(p.idPattern || "/status/(\\d+)");
+    } catch (e) {}
+    if (re) {
+      for (const a of post.querySelectorAll("a[href]")) {
+        const m = (a.getAttribute("href") || "").match(re);
+        if (m && !ids.includes(m[1])) ids.push(m[1]);
+      }
+    }
+    for (const el of [post, ...post.querySelectorAll("[data-id]")]) {
+      const id = el.getAttribute && el.getAttribute("data-id");
+      if (id && /^\d{6,}$/.test(id) && !ids.includes(id)) ids.push(id);
+    }
+    return { el: post, text, key, hashtags, ids, url: link ? link.href : location.href };
   }
+
+  // Why a post counts as adult, or null. In order: the site's own flag/label
+  // from its data (page reader), the site's visible warning on the post, then
+  // the rules file's tags/keywords. A post seen with the visible warning is
+  // remembered, so it keeps counting after the warning is clicked away.
+  function postAdultReason(post, p) {
+    const name = config.platformName;
+    const flags = postFlags.get(name);
+    if (p.adultContentFlag && flags) {
+      for (const id of post.ids) {
+        const f = flags.get(id);
+        if (f === true) return p.flagName || name + " adult flag";
+        if (Array.isArray(f) && f.length) {
+          const hit = labelHit(f, p);
+          if (hit) return (p.flagName || name + " label") + " (" + hit + ")";
+        }
+      }
+    }
+    if (p.warningLabel) {
+      try {
+        if (new RegExp(p.warningLabel, "i").test(post.el.innerText || "")) {
+          rememberFlag(name, post.ids, true);
+          return name + " content warning";
+        }
+      } catch (e) {}
+    }
+    const hit = GB.matchPostText(post.text, p);
+    return hit ? "matched " + hit : null;
+  }
+
+  // Which of a post's label words count as adult, per the rules file:
+  // `adultLabels` (exact values, e.g. Bluesky's porn/sexual/nudity) or
+  // `adultLabelPattern` (a pattern, e.g. Tumblr's guessed label words).
+  function labelHit(words, p) {
+    for (const w of words) {
+      if ((p.adultLabels || []).includes(w)) return w;
+      if (p.adultLabelPattern) {
+        try {
+          if (new RegExp(p.adultLabelPattern, "i").test(w)) return w;
+        } catch (e) {}
+      }
+    }
+    return null;
+  }
+
+  function rememberFlag(platform, ids, value) {
+    if (!postFlags.has(platform)) postFlags.set(platform, new Map());
+    const m = postFlags.get(platform);
+    for (const id of ids) if (m.get(id) !== true) m.set(id, value);
+  }
+
+  // Is a counted (adult) post on screen right now? Browsing credit on X needs one.
+  function visibleAdultPost() {
+    const p = config.platform;
+    if (!p || !p.postSelector) return false;
+    for (const el of document.querySelectorAll(p.postSelector)) {
+      const r = el.getBoundingClientRect();
+      if (r.bottom <= 0 || r.top >= innerHeight || r.height === 0) continue;
+      if (postAdultReason(postInfo(el, p), p)) return true;
+    }
+    return false;
+  }
+
+  // ---------- Page readers (X, Discord) ----------
+  // Small scripts in the X and Discord pages (page/*-reader.js) read data only
+  // the page can see and post it here.
+  // platform -> Map(post id -> true (flagged) | [label words from the site's data])
+  const postFlags = new Map();
+  const discordNames = new Map(); // channel id -> name
+  window.addEventListener("message", (e) => {
+    if (e.source !== window || !e.data || typeof e.data !== "object") return;
+    const d = e.data;
+    if (d.source === "gbuddy-x-reader" && d.type === "tweets" && Array.isArray(d.adult)) {
+      rememberFlag("x", d.adult.map(String).filter((id) => /^\d+$/.test(id)), true);
+    }
+    // Bluesky / Tumblr readers: { platform, flags: { postId: [label words] } }
+    if (d.source === "gbuddy-post-reader" && d.type === "flags" && /^(bluesky|tumblr)$/.test(d.platform) && d.flags) {
+      if (!postFlags.has(d.platform)) postFlags.set(d.platform, new Map());
+      const m = postFlags.get(d.platform);
+      for (const [id, words] of Object.entries(d.flags)) {
+        if (!/^[a-z0-9]{6,}$/i.test(id) || !Array.isArray(words) || m.get(id) === true) continue;
+        m.set(id, words.map((w) => String(w).toLowerCase().slice(0, 60)).slice(0, 20));
+      }
+    }
+    if (d.source === "gbuddy-discord-reader" && d.type === "channel" && /^\d+$/.test(String(d.channelId))) {
+      if (d.name) discordNames.set(String(d.channelId), String(d.name).slice(0, 100));
+      const msg =
+        d.nsfw === true || d.nsfw === false
+          ? { type: "discordChannelNsfw", channelId: String(d.channelId), nsfw: d.nsfw }
+          : { type: "discordCheckFailed", channelId: String(d.channelId), detail: String(d.detail || "unknown") };
+      send(msg).then(() => refreshConfig());
+    }
+  });
+  if (isTop) window.postMessage({ source: "gbuddy-content", type: "hello" }, location.origin);
 
   function tick() {
     if (document.visibilityState !== "visible") return;
@@ -312,7 +451,8 @@
       return scrollTick();
     }
     if (videoTick(playing)) return; // a real video counts at the full rate
-    if (config.scroll) scrollTick(); // otherwise scrolling (e.g. NSFW subreddit) counts at the scroll rate
+    // Otherwise browsing counts at the scroll rate (on X only while an adult post is on screen).
+    if (config.scroll && (config.kind !== "post" || visibleAdultPost())) scrollTick();
   }
 
   // GIF sites: one full-rate tick for the first playing clip that is a real
@@ -400,7 +540,7 @@
       if (config.kind === "post" && config.platform) {
         const post = postFor(v, config.platform);
         if (!post) continue;
-        const hit = GB.matchPostText(post.text, config.platform);
+        const hit = postAdultReason(post, config.platform);
         if (!hit) continue;
         send({
           type: "tick",
@@ -409,7 +549,7 @@
           tags: post.hashtags,
           url: post.url,
           position,
-          match: config.platformName + ": matched " + hit,
+          match: config.platformName + ": " + hit,
         });
         maybeShot(v, post.key);
         return true;

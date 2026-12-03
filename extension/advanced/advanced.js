@@ -43,6 +43,10 @@ const KIND = {
   comic: { icon: "📖", label: "Comic", verb: "read" },
   gif: { icon: "🎞️", label: "GIF site", verb: "browsed" },
   reddit: { icon: "👽", label: "Subreddit", verb: "scrolled" },
+  x: { icon: "𝕏", label: "X adult posts", verb: "browsed" },
+  bluesky: { icon: "🦋", label: "Bluesky labeled posts", verb: "browsed" },
+  tumblr: { icon: "🔖", label: "Tumblr labeled posts", verb: "browsed" },
+  discord: { icon: "💬", label: "Discord channel", verb: "browsed" },
   site: { icon: "🌐", label: "Site browsing", verb: "browsed" },
 };
 const kindOf = (c) => KIND[c.kind] || KIND.comic;

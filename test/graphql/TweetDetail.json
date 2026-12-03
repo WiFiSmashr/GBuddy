@@ -1,0 +1,89 @@
+{
+  "_note": "Made-up sample shaped like X's web GraphQL replies (tweet objects with rest_id + legacy, media with sensitive_media_warning). Not real data.",
+  "data": {
+    "threaded_conversation_with_injections_v2": {
+      "instructions": [
+        {
+          "type": "TimelineAddEntries",
+          "entries": [
+            {
+              "entryId": "tweet-111",
+              "content": {
+                "itemContent": {
+                  "tweet_results": {
+                    "result": {
+                      "__typename": "Tweet",
+                      "rest_id": "111",
+                      "legacy": {
+                        "full_text": "sample flagged tweet",
+                        "possibly_sensitive": true,
+                        "extended_entities": {
+                          "media": [
+                            {
+                              "type": "video",
+                              "media_key": "7_111",
+                              "sensitive_media_warning": { "adult_content": true, "graphic_violence": false, "other": false },
+                              "video_info": { "variants": [{ "url": "https://video.example/111.mp4" }] }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "entryId": "tweet-222",
+              "content": {
+                "itemContent": {
+                  "tweet_results": {
+                    "result": {
+                      "__typename": "TweetWithVisibilityResults",
+                      "tweet": {
+                        "rest_id": "222",
+                        "legacy": {
+                          "full_text": "sample violent-only tweet",
+                          "possibly_sensitive": true,
+                          "extended_entities": {
+                            "media": [
+                              { "type": "video", "sensitive_media_warning": { "adult_content": false, "graphic_violence": true } }
+                            ]
+                          }
+                        },
+                        "quoted_status_result": {
+                          "result": {
+                            "rest_id": "333",
+                            "legacy": {
+                              "full_text": "sample quoted flagged tweet",
+                              "extended_entities": {
+                                "media": [{ "type": "photo", "sensitive_media_warning": { "adult_content": true } }]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "entryId": "tweet-444",
+              "content": {
+                "itemContent": {
+                  "tweet_results": {
+                    "result": {
+                      "rest_id": "444",
+                      "legacy": { "full_text": "sample clean tweet", "extended_entities": { "media": [{ "type": "video" }] } }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

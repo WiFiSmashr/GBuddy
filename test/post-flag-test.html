@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Bluesky / Tumblr post flag test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; } article, [data-testid] { border: 1px solid #ccc; margin: 6px 0; padding: 6px; }</style>
+</head>
+<body>
+  <h1>Bluesky / Tumblr post flag test</h1>
+  <p>Loads the real page reader and content script with that platform's settings from the real rules file, on a fake
+     feed. The reader must pick up flags from a made-up data reply via its fetch hook.
+     <code>?site=bluesky|tumblr</code> and <code>&amp;post=N</code> picks which post's video plays.
+     <code>?site=tumblr&amp;post=cover</code>: no data flag, but Tumblr's mature cover is shown, then removed.
+     Serve with test/serve.ps1. Takes ~5 s.</p>
+  <pre id="out">running…</pre>
+  <div id="feed"></div>
+  <script>
+    const qs = new URLSearchParams(location.search);
+    const site = qs.get("site") || "bluesky";
+    const which = qs.get("post") || "1";
+    const feed = document.getElementById("feed");
+    const vid = (n) => `<video id="v${n}" muted playsinline style="width:200px;height:112px;display:block;background:#000"></video>`;
+    if (site === "bluesky") {
+      const rk = ["", "3kaaaaaaaa1", "3kbbbbbbbb2", "3kcccccccc3", "3kdddddddd4", "3keeeeeeee5"];
+      for (let n = 1; n <= 5; n++) {
+        feed.insertAdjacentHTML("beforeend",
+          `<div data-testid="feedItem-by-user${n}"><a href="/profile/user${n}.bsky.social/post/${rk[n]}">post ${n}</a>
+           <div data-testid="postText">sample</div>${vid(n)}</div>`);
+      }
+    } else {
+      for (let n = 1; n <= 4; n++) {
+        feed.insertAdjacentHTML("beforeend",
+          `<article><a href="https://www.tumblr.com/sample${n}/7100000000${n}/slug">post ${n}</a>${vid(n)}</article>`);
+      }
+      feed.insertAdjacentHTML("beforeend",
+        `<article id="coverPost"><a href="https://sampleblog.tumblr.com/post/71999999999">cover post</a>
+         <div id="cover">This post contains mature content · Sexual themes · View post</div>${vid("cover")}</article>`);
+    }
+    window.ticks = [];
+    window.chromeReady = fetch("/extension/rules/rules.json").then((r) => r.json()).then((rules) => {
+      window.chrome = { runtime: { sendMessage: async (m) => {
+        if (m.type === "classify") return { kind: "post", rule: site + ": adult-flagged or tagged posts", platformName: site, scrollKind: site,
+          scroll: { multiplier: 0.5, activitySeconds: 30 }, tagLabels: [], siteTagSelectors: {}, ads: { hosts: [] },
+          platform: rules.platforms[site] };
+        if (m.type === "tick") ticks.push(m);
+        return null;
+      } } };
+    });
+  </script>
+  <script src="/extension/page/bsky-reader.js"></script>
+  <script src="/extension/page/tumblr-reader.js"></script>
+  <script>
+    // The site loads its data; the reader's fetch hook must see it.
+    fetch(site === "bluesky" ? "/test/xrpc/app.bsky.feed.getTimeline.json" : "/test/api/v2/timeline/dashboard.json");
+    const c = document.createElement("canvas"); c.width = 160; c.height = 90;
+    const ctx = c.getContext("2d"); let n = 0;
+    setInterval(() => { ctx.fillStyle = `hsl(${(n += 7) % 360},60%,50%)`; ctx.fillRect(0, 0, 160, 90); }, 50);
+    const v = document.getElementById("v" + which);
+    v.srcObject = c.captureStream(20);
+    v.play();
+  </script>
+  <script>
+    // Load GBuddy only once the fake chrome (with the real rules) is ready.
+    chromeReady.then(() => {
+      for (const src of ["/extension/lib/core.js", "/extension/content.js"]) {
+        const s = document.createElement("script"); s.src = src; s.async = false; document.body.append(s);
+      }
+    });
+    const expected = {
+      bluesky: { 1: /Bluesky label \(porn\)/, 2: /Bluesky label \(sexual\)/, 3: null, 4: null, 5: null },
+      tumblr: { 1: /Tumblr community label \(sexual_themes\)/, 2: null, 3: /Tumblr community label \(nsfw\)/, 4: null, cover: /tumblr content warning/ },
+    }[site][which];
+    (async () => {
+      await new Promise((r) => setTimeout(r, 3500));
+      const video = ticks.filter((t) => !t.scroll);
+      let extra = {};
+      if (site === "tumblr" && which === "cover") {
+        document.getElementById("cover").remove(); // viewer clicked "View post"
+        const before = ticks.length;
+        await new Promise((r) => setTimeout(r, 2000));
+        extra.afterCoverRemoved = ticks.slice(before).filter((t) => !t.scroll).length;
+      }
+      const match = (video[0] || {}).match || null;
+      const pass = expected
+        ? video.length >= 2 && expected.test(match || "") && (extra.afterCoverRemoved === undefined || extra.afterCoverRemoved >= 1)
+        : video.length === 0;
+      const res = Object.assign({ site, post: which, videoTicks: video.length, match }, extra);
+      document.getElementById("out").textContent = (pass ? "PASS " : "FAIL ") + JSON.stringify(res);
+      document.title = (pass ? "PASS " : "FAIL ") + site + "/" + which;
+    })();
+  </script>
+</body>
+</html>

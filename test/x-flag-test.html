@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>X adult_content flag test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; } article { border: 1px solid #ccc; margin: 8px 0; padding: 8px; }</style>
+</head>
+<body>
+  <h1>X adult_content flag test</h1>
+  <p>Loads the real X page reader and content script on a fake timeline. The reader must find the flags in a
+     made-up X data reply fetched through its fetch hook. Tweet 111 is flagged (its video must count fully),
+     444 is clean (its video must not count), and browsing counts while a flagged tweet is on screen.
+     <code>?case=clean</code> plays only the clean tweet's video and hides the flagged one. Serve with test/serve.ps1. Takes ~6 s.</p>
+  <pre id="out">running…</pre>
+  <div id="feed">
+    <article id="t111"><a href="/someone/status/111">Flagged tweet</a><div data-testid="tweetText">sample</div>
+      <video id="v111" muted playsinline style="width:240px;height:135px;display:block;background:#000"></video></article>
+    <article id="t444"><a href="/other/status/444">Clean tweet</a><div data-testid="tweetText">sample</div>
+      <video id="v444" muted playsinline style="width:240px;height:135px;display:block;background:#000"></video></article>
+  </div>
+  <script src="/extension/page/x-reader.js"></script>
+  <script>
+    const testCase = new URLSearchParams(location.search).get("case") || "flagged";
+    window.ticks = [];
+    window.chrome = { runtime: { sendMessage: async (m) => {
+      if (m.type === "classify") return { kind: "post", rule: "x: adult-flagged or tagged posts", platformName: "x", scrollKind: "x",
+        scroll: { multiplier: 0.5, activitySeconds: 30 }, tagLabels: [], siteTagSelectors: {}, ads: { hosts: [] },
+        platform: { hosts: ["x.com"], match: "post", adultContentFlag: true, flagName: "X adult_content flag",
+          idPattern: "/status/(\\d+)", warningLabel: "content warning:?\\s*nudity",
+          postSelector: "article", textSelector: "[data-testid='tweetText']", tags: [], keywords: [] } };
+      if (m.type === "tick") ticks.push(m);
+      return null;
+    } } };
+    // X's page fetches its data; the reader's fetch hook must see it (URL contains /graphql/).
+    fetch("/test/graphql/TweetDetail.json?variables=x");
+    const c = document.createElement("canvas"); c.width = 160; c.height = 90;
+    const ctx = c.getContext("2d"); let n = 0;
+    setInterval(() => { ctx.fillStyle = `hsl(${(n += 7) % 360},60%,50%)`; ctx.fillRect(0, 0, 160, 90); }, 50);
+    const play = (id) => { const v = document.getElementById(id); v.srcObject = c.captureStream(20); v.play(); };
+    if (testCase === "clean") { document.getElementById("t111").style.display = "none"; play("v444"); }
+    else play("v111");
+  </script>
+  <script src="/extension/lib/core.js"></script>
+  <script src="/extension/content.js"></script>
+  <script>
+    (async () => {
+      await new Promise((r) => setTimeout(r, 4000));
+      const video = ticks.filter((t) => !t.scroll);
+      const scroll = ticks.filter((t) => t.scroll);
+      let pass, res;
+      if (testCase === "clean") {
+        res = { videoTicks: video.length, browsingTicks: scroll.length };
+        pass = video.length === 0 && scroll.length === 0; // no flagged tweet on screen, clean video
+      } else {
+        // Then stop the video: browsing should count while the flagged tweet is on screen.
+        document.getElementById("v111").pause();
+        const before = ticks.length;
+        await new Promise((r) => setTimeout(r, 2500));
+        const after = ticks.slice(before);
+        res = { videoTicks: video.length, match: (video[0] || {}).match, key: (video[0] || {}).videoKey,
+          browsingAfterPause: after.filter((t) => t.scroll).length, browsingKind: (after[0] || {}).scrollKind };
+        pass = video.length >= 2 && /adult_content flag/.test(res.match || "") && res.browsingAfterPause >= 2 && res.browsingKind === "x";
+      }
+      document.getElementById("out").textContent = (pass ? "PASS " : "FAIL ") + testCase + " " + JSON.stringify(res);
+      document.title = (pass ? "PASS " : "FAIL ") + testCase;
+    })();
+  </script>
+</body>
+</html>

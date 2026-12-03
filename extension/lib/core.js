@@ -257,7 +257,32 @@
         };
       }
       if (p.match === "post") {
-        return { kind: "post", rule: name + ": post tags", platform: name };
+        const out = { kind: "post", rule: name + ": adult-flagged or tagged posts", platform: name };
+        // Platforms with an adult-content flag (X): browsing flagged posts earns
+        // the scroll rate; a flagged post's video earns the full rate.
+        if (p.adultContentFlag) Object.assign(out, { scroll: scrollSettings(rules), scrollKind: name });
+        return out;
+      }
+      if (p.match === "channel") {
+        // Discord: /channels/<server>/<channel>. Age-restricted channels count
+        // like an NSFW subreddit; DMs never count. The flag comes from the page
+        // (extra.nsfwChannels), cached by the background.
+        const m = u.pathname.match(/^\/channels\/(@me|\d+)\/(\d+)/);
+        if (!m) return { kind: "none", rule: name + ": not in a channel" };
+        if (m[1] === "@me") return { kind: "none", rule: name + ": direct messages never count" };
+        const ch = m[2];
+        const known = (extra && extra.nsfwChannels) || {};
+        if (known[ch] === true) {
+          return { kind: "explicit", rule: name + ": age-restricted channel", scroll: scrollSettings(rules), scrollKind: name, channelId: ch };
+        }
+        if (known[ch] === false) return { kind: "none", rule: name + ": channel isn't age-restricted", channelId: ch };
+        const failed = extra && extra.channelCheckFail && extra.channelCheckFail[ch];
+        return {
+          kind: "none",
+          rule: failed ? name + ": couldn't tell if this channel is age-restricted (" + failed + ")" : name + ": checking whether this channel is age-restricted",
+          checkChannel: ch,
+          channelId: ch,
+        };
       }
     }
     return { kind: "none", rule: "not on the list" };

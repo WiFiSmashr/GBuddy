@@ -1,0 +1,14 @@
+{
+  "_note": "Made-up sample shaped like Bluesky's feed data (post views with at:// uris and labels). Not real data.",
+  "feed": [
+    { "post": { "uri": "at://did:plc:aaa/app.bsky.feed.post/3kaaaaaaaa1", "record": { "text": "moderation-labeled" },
+      "labels": [{ "src": "did:plc:moderation", "uri": "at://did:plc:aaa/app.bsky.feed.post/3kaaaaaaaa1", "val": "porn", "cts": "2026-01-01T00:00:00Z" }] } },
+    { "post": { "uri": "at://did:plc:bbb/app.bsky.feed.post/3kbbbbbbbb2",
+      "record": { "text": "self-labeled", "labels": { "$type": "com.atproto.label.defs#selfLabels", "values": [{ "val": "sexual" }] } }, "labels": [] } },
+    { "post": { "uri": "at://did:plc:ccc/app.bsky.feed.post/3kcccccccc3", "record": { "text": "violence only" },
+      "labels": [{ "src": "did:plc:moderation", "val": "graphic-media" }] } },
+    { "post": { "uri": "at://did:plc:ddd/app.bsky.feed.post/3kdddddddd4", "record": { "text": "label removed" },
+      "labels": [{ "src": "did:plc:moderation", "val": "porn" }, { "src": "did:plc:moderation", "val": "porn", "neg": true }] } },
+    { "post": { "uri": "at://did:plc:eee/app.bsky.feed.post/3keeeeeeee5", "record": { "text": "clean" }, "labels": [] } }
+  ]
+}

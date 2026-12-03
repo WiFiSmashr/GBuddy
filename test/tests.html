@@ -308,6 +308,28 @@
       GB.gifClipIsVideo(clip({ webkitAudioDecodedByteCount: 10 }), { audioMeansVideo: false }),
     ], ["30 s or longer", null]));
 
+    // X and Discord classification
+    const socialRules = {
+      comics: { multiplier: 0.5, activitySeconds: 30 },
+      platforms: {
+        x: { hosts: ["x.test"], match: "post", adultContentFlag: true, postSelector: "article", tags: [], keywords: [] },
+        discord: { hosts: ["discord.test"], match: "channel" },
+      },
+    };
+    t("X: adult-flag platform gets browsing credit settings", () => {
+      const c = GB.classifyUrl("https://x.test/home", socialRules, {});
+      eq([c.kind, c.platform, c.scrollKind, c.scroll], ["post", "x", "x", { multiplier: 0.5, activitySeconds: 30 }]);
+    });
+    t("Discord: age-restricted channel counts, others and DMs don't", () => {
+      const d = (path, nsfwChannels) => GB.classifyUrl("https://discord.test" + path, socialRules, {}, { nsfwChannels });
+      const yes = d("/channels/900/1001", { 1001: true });
+      eq([yes.kind, yes.scrollKind, yes.channelId], ["explicit", "discord", "1001"]);
+      eq(d("/channels/900/1002", { 1002: false }).kind, "none");
+      eq(d("/channels/900/1003", {}).checkChannel, "1003");
+      eq(d("/channels/@me/1004", { 1004: true }).kind, "none");
+      eq(d("/app", {}).kind, "none");
+    });
+
     // Reddit NSFW: page signals and Reddit's reply
     const feed = (html) => new DOMParser().parseFromString("<body>" + html + "</body>", "text/html");
     t("page: every post marked NSFW -> NSFW", () =>

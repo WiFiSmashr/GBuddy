@@ -84,31 +84,51 @@
       "match": "subreddit",
       "_note": "Counts only inside NSFW subreddits: videos at full rate, scrolling like a comic site. NSFW is read from Reddit's own over-18 flag (autoDetectNsfw); `subreddits` are extra ones that always count.",
       "autoDetectNsfw": true,
+      "disclaimer": "On Reddit, progress is only tracked inside subreddits that Reddit marks NSFW (over 18). GBuddy reads that mark from Reddit (the subreddit's over-18 setting, or Reddit's NSFW warning and post markings on the page). Other subreddits and the home feed don't count.",
       "subreddits": []
     },
     "x": {
+      "_note": "A tweet counts if X flags its media adult_content (read from X's own data by page/x-reader.js), or shows the warningLabel on the page, or matches tags/keywords. Its video earns the full rate; browsing while a counted tweet is on screen earns the scroll rate.",
       "hosts": ["x.com", "twitter.com"],
       "match": "post",
+      "adultContentFlag": true,
+      "flagName": "X adult_content flag",
+      "idPattern": "/status/(\\d+)",
+      "warningLabel": "content warning:?\\s*nudity",
+      "disclaimer": "On X, progress is only tracked for posts that X has marked as adult content. GBuddy reads X's adult-content mark from the post data X loads, or X's 'Content warning: Nudity' label. Explicit posts without X's mark don't count.",
       "postSelector": "article",
       "textSelector": "[data-testid='tweetText']",
       "tags": [],
       "keywords": []
     },
     "bluesky": {
+      "_note": "A post counts if it carries one of adultLabels (set by the poster or Bluesky's moderation), read from Bluesky's own data by page/bsky-reader.js. Its video earns the full rate; browsing while one is on screen earns the scroll rate.",
       "hosts": ["bsky.app"],
       "match": "post",
+      "adultContentFlag": true,
+      "flagName": "Bluesky label",
+      "adultLabels": ["porn", "sexual", "nudity"],
+      "idPattern": "/post/([a-z0-9]{6,})",
       "postSelector": "[data-testid^='feedItem'], [data-testid^='postThreadItem']",
       "textSelector": "[data-testid='postText']",
       "tags": [],
-      "keywords": []
+      "keywords": [],
+      "disclaimer": "On Bluesky, progress is only tracked for posts labeled porn, sexual or nudity, by the poster or by Bluesky's moderation. GBuddy reads these labels from the post data Bluesky loads. Unlabeled posts don't count, even if they're explicit."
     },
     "tumblr": {
+      "_note": "Tumblr's Community Labels aren't in its public API docs. page/tumblr-reader.js looks for label-like fields in Tumblr's own data (best guess; adultLabelPattern decides which words count), and warningLabel matches Tumblr's mature-content cover on the post (only shown when the viewer's settings blur labeled posts).",
       "hosts": ["tumblr.com"],
       "match": "post",
+      "adultContentFlag": true,
+      "flagName": "Tumblr community label",
+      "adultLabelPattern": "sexual|nsfw|explicit|adult|^mature$|^is_?nsfw$|^isnsfw$",
+      "warningLabel": "sexual themes|(contains|may contain)\\s+(mature|sexual|adult)",
+      "idPattern": "(?:/post/|tumblr\\.com/[\\w-]+/)(\\d{8,})",
       "postSelector": "article",
       "textSelector": "",
       "tags": [],
-      "keywords": []
+      "keywords": [],
+      "disclaimer": "On Tumblr, progress is only tracked for posts with Tumblr's Mature / Sexual themes community label. GBuddy looks for Tumblr's mature-content cover on the post (only shown if your Tumblr settings blur labeled posts) and for the label in the post data Tumblr loads. Unlabeled posts don't count."
     },
     "telegram": {
       "hosts": ["web.telegram.org"],
@@ -119,12 +139,10 @@
       "keywords": []
     },
     "discord": {
+      "_note": "Counts only inside age-restricted (nsfw) server channels, read from Discord's own in-page data by page/discord-reader.js: any video at the full rate, browsing at the scroll rate. DMs never count.",
       "hosts": ["discord.com"],
-      "match": "post",
-      "postSelector": "li[id^='chat-messages']",
-      "textSelector": "",
-      "tags": [],
-      "keywords": []
+      "match": "channel",
+      "disclaimer": "On Discord, progress is only tracked in server channels that Discord marks age-restricted (NSFW). GBuddy reads this from Discord's own app data. Direct messages and normal channels never count."
     }
   },
   "tagLabels": ["tags", "tag", "categories", "category"],

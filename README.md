@@ -27,8 +27,14 @@ that isn't minimized or fully covered; the window doesn't need focus, so time ke
 the GBuddy popup is open). Then, on any adult page (listed site, NSFW subreddit, comic or GIF site):
 
 - **Full rate** while a real (non-ad) `<video>` is playing and its position is advancing.
-- **Half rate (0.5x)** for all other time on the page, but only while you've scrolled within the
-  last 30 s (`comics.multiplier` and `comics.activitySeconds` set both for every site).
+- **Half rate (0.5x)** for all other time on the page, but only while you've been active on it
+  within the last 30 s (`comics.multiplier` and `comics.activitySeconds` set both for every site).
+  Active means the page moved by any means (wheel, keys, scrollbar, touch) or you clicked, tapped,
+  pressed a key or used the wheel on it (e.g. "next" in a gallery). Mouse movement alone doesn't
+  count, and input faked by the page's own scripts is ignored.
+
+A session ends by itself only after **15 minutes with nothing counted** (no video and no browsing
+activity); any counted second, of either kind, resets that timer.
 
 Comic sites have no videos, so they only ever earn the half rate. Credit is wall-clock (max 1 s
 per real second across all tabs), so 2x playback or several tabs earn nothing extra.
@@ -85,6 +91,64 @@ Sites in `gifs.domains` host both GIFs and real videos:
   count at the full rate; its GIFs earn nothing on their own, since the page's scroll credit
   already covers them.
 - GIF-site GIFs add to session time, XP and tags but not the 📖 count; GIF-site videos count as videos.
+
+### X (Twitter)
+
+> **Disclaimer (also shown in the popup on X):** progress is only tracked on X when viewing posts
+> that **X has marked as adult content**. Explicit posts that X hasn't marked don't count.
+
+A tweet counts as adult when X itself flags its media **`adult_content`** (X's sensitive-media
+warning; graphic violence and other warnings don't count), or the page shows X's "Content warning:
+Nudity" label, or it matches the rules file's tags/keywords.
+
+- A **video in a counted tweet** (or in a tweet it quotes) earns the **full rate**.
+- **Browsing** earns the **0.5x** rate while a counted tweet is **on screen** and you're active.
+- The flag is read by `page/x-reader.js`, a small script in the X page that reads the tweet data
+  X already loads (its GraphQL replies). X doesn't document this data format; GBuddy looks for
+  `sensitive_media_warning.adult_content` on each tweet's media. If X changes it, flagged tweets
+  will stop counting (the Debug panel / rule line shows "X adult_content flag" when it works).
+
+### Bluesky
+
+> **Disclaimer (shown in the popup):** progress is only tracked for posts labeled **porn**,
+> **sexual** or **nudity**, by the poster or Bluesky's moderation.
+
+- Works like X: a labeled post's video earns the full rate; browsing earns 0.5x while a labeled
+  post is on screen. Which labels count is `platforms.bluesky.adultLabels`.
+- `page/bsky-reader.js` reads each post's labels from the feed data Bluesky loads (its documented
+  label values; violence (`graphic-media`) doesn't count, and removed (negated) labels are ignored).
+
+### Tumblr
+
+> **Disclaimer (shown in the popup):** progress is only tracked for posts with Tumblr's
+> **Mature / Sexual themes** community label.
+
+- Works like X: a labeled post's video earns the full rate; browsing earns 0.5x while one is on
+  screen.
+- Tumblr's community labels are **not in its public API docs**, so detection is partly a guess:
+  - Tumblr's **mature-content cover** on the post (`warningLabel`). It only appears if your Tumblr
+    settings blur labeled posts; a post seen with it keeps counting after you click it away.
+  - **Label-like fields** in the post data Tumblr loads (`page/tumblr-reader.js`, words matched by
+    `adultLabelPattern`). To confirm the real field, open DevTools on Tumblr and run
+    `__gbuddyTumblrFieldsSeen` in the console: it lists the label-like field names it has seen.
+
+### Sites that decide for themselves
+
+Wherever the site itself decides what's adult (X, Bluesky, Tumblr, Reddit, Discord), the popup's
+"This page" card shows a disclaimer saying exactly what GBuddy looks for. The text lives in the rules
+file (`platforms.<site>.disclaimer`).
+
+### Discord
+
+Discord counts only inside **age-restricted (NSFW) server channels** (threads take their parent
+channel's setting); direct messages never count.
+
+- **Any video** in such a channel earns the **full rate**; **browsing** earns **0.5x** while active.
+- Discord sends channel data over a compressed live connection, so `page/discord-reader.js` reads
+  the channel's `nsfw` flag from Discord's own in-page data, the way Discord client mods do.
+  **Discord's terms don't allow client modifications**; this only reads, but it relies on Discord
+  internals that may change. If it can't find the data, the rule line says why.
+- The answer is cached per channel on this device for 7 days (channel id and flag only).
 
 ### Reddit
 
@@ -147,7 +211,12 @@ This also lets you test the whole loop on any video site before the real lists e
 | `extension/icons/` | Toolbar and extension icons (16, 32, 48, 128 px) |
 | `test/make-icons.html` | Redraws the icons; open it served by `test/serve.ps1` and save each PNG |
 | `test/advanced-preview.html` | The Advanced stats page with fake data; open with `?id=1` (add `&comicsOnly` for a comics-only session) |
+| `test/activity-test.html` | Browsing activity: idle and faked input earn nothing; real clicks and keys do (drive with real input) |
 | `test/comic-scroll-test.html` | Runs the real content script on a fake comic page to check the scroll rule |
+| `extension/page/` | Small scripts that run inside the X and Discord pages to read data only the page can see |
+| `test/post-flag-test.html` | Bluesky / Tumblr page readers + content script with the real rules (`?site=bluesky|tumblr&post=N`) |
+| `test/x-flag-test.html` | X page reader + content script on a fake timeline with a made-up X data reply (`?case=clean` too) |
+| `test/discord-test.html` | Discord page reader with a fake channel store (`?ch=nsfw|sfw|thread|dm|nostore`) |
 | `test/crosspost-test.html` | A crosspost whose player is inside shadow DOM, next to a promoted post |
 | `test/gif-video-test.html` | GIF vs video on a GIF site or its embedded player (`?where=site|embed&clip=gif|video`) |
 | `test/reddit-check-test.html` | The subreddit NSFW check with Reddit's reply faked (`?case=json`, `page`, `redirect`, `fail`) |

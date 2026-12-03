@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Browsing activity test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; } #pad { height: 3000px; } button { font-size: 18px; padding: 12px 20px; }</style>
+</head>
+<body>
+  <h1>Browsing activity test</h1>
+  <p>Runs the real content script on a fake adult page with a 2 s activity window (30 s in the extension).
+     Use <code>window.ticksSince(ms)</code> to count browsing ticks. Real clicks/keys count; events faked by page
+     scripts must not. Serve with test/serve.ps1.</p>
+  <button id="next">Next image</button>
+  <!-- ?video: a video plays with no other input; it must keep counting past the activity window -->
+  <video id="v" muted playsinline style="width:240px;height:135px;display:block;background:#000"></video>
+  <div id="pad"></div>
+  <script>
+    if (new URLSearchParams(location.search).has("video")) {
+      const c = document.createElement("canvas"); c.width = 160; c.height = 90;
+      const ctx = c.getContext("2d"); let n = 0;
+      setInterval(() => { ctx.fillStyle = `hsl(${(n += 7) % 360},60%,50%)`; ctx.fillRect(0, 0, 160, 90); }, 50);
+      const v = document.getElementById("v");
+      v.srcObject = c.captureStream(20);
+      v.play();
+    }
+  </script>
+  <script>
+    window.ticks = [];
+    window.chrome = { runtime: { sendMessage: async (m) => {
+      if (m.type === "classify") return { kind: "explicit", rule: "listed domain test", scrollKind: "site",
+        scroll: { multiplier: 0.5, activitySeconds: 2 }, tagLabels: [], siteTagSelectors: {}, ads: { hosts: [] } };
+      if (m.type === "tick") { ticks.push(Date.now()); (window.tickMsgs = window.tickMsgs || []).push({ at: Date.now(), scroll: !!m.scroll }); }
+      return null;
+    } } };
+    window.ticksSince = (t) => ticks.filter((x) => x >= t).length;
+  </script>
+  <script src="../extension/lib/core.js"></script>
+  <script src="../extension/content.js"></script>
+</body>
+</html>

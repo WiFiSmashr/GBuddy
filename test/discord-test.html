@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Discord age-restricted channel test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; }</style>
+</head>
+<body>
+  <h1>Discord age-restricted channel test</h1>
+  <p>Loads the real Discord page reader with a fake copy of Discord's in-page channel store, at
+     <code>/channels/&lt;server&gt;/&lt;channel&gt;</code>. <code>?ch=nsfw</code> (age-restricted),
+     <code>?ch=sfw</code>, <code>?ch=thread</code> (thread inside an age-restricted channel),
+     <code>?ch=dm</code> (direct message: never reported), <code>?ch=nostore</code> (store missing: reason reported).
+     Serve with test/serve.ps1. Takes ~3 s.</p>
+  <pre id="out">running…</pre>
+  <script>
+    const which = new URLSearchParams(location.search).get("ch") || "nsfw";
+    const ids = { nsfw: "1001", sfw: "1002", thread: "1003", dm: "1004", nostore: "1001" };
+    const path = which === "dm" ? "/channels/@me/" + ids.dm : "/channels/9000/" + ids[which];
+    history.replaceState(null, "", path + location.search);
+
+    // Fake Discord channel records (newer clients use nsfw_ plus isNSFW()).
+    class Channel { constructor(o) { Object.assign(this, o); } isNSFW() { return !!this.nsfw_; } }
+    const channels = {
+      "1001": new Channel({ id: "1001", name: "nsfw-pics", nsfw_: true }),
+      "1002": new Channel({ id: "1002", name: "general", nsfw_: false }),
+      "1003": { id: "1003", name: "a-thread", parent_id: "1001", nsfw: false }, // plain object, no isNSFW()
+    };
+    const ChannelStore = { getName: () => "ChannelStore", getChannel: (id) => channels[id] };
+    if (which !== "nostore") {
+      // Fake webpack module cache the way Discord exposes it.
+      const req = { c: { 11: { exports: { foo: 1 } }, 42: { exports: { Z: ChannelStore } } } };
+      window.webpackChunkdiscord_app = [];
+      window.webpackChunkdiscord_app.push = function (chunk) {
+        if (typeof chunk[2] === "function") chunk[2](req);
+        return Array.prototype.push.call(this, chunk);
+      };
+    }
+    window.msgs = [];
+    window.chrome = { runtime: { sendMessage: async (m) => {
+      msgs.push(m);
+      if (m.type === "classify") return { kind: "none", rule: "discord: checking" };
+      return null;
+    } } };
+  </script>
+  <script src="/extension/lib/core.js"></script>
+  <script src="/extension/content.js"></script>
+  <script src="/extension/page/discord-reader.js"></script>
+  <script>
+    (async () => {
+      await new Promise((r) => setTimeout(r, 2500));
+      const nsfwMsg = msgs.find((m) => m.type === "discordChannelNsfw");
+      const failMsg = msgs.find((m) => m.type === "discordCheckFailed");
+      const expect = {
+        nsfw: () => nsfwMsg && nsfwMsg.channelId === "1001" && nsfwMsg.nsfw === true,
+        sfw: () => nsfwMsg && nsfwMsg.channelId === "1002" && nsfwMsg.nsfw === false,
+        thread: () => nsfwMsg && nsfwMsg.channelId === "1003" && nsfwMsg.nsfw === true,
+        dm: () => !nsfwMsg && !failMsg,
+        nostore: () => !nsfwMsg && failMsg && /channel data/.test(failMsg.detail),
+      }[which];
+      const pass = !!expect();
+      document.getElementById("out").textContent = (pass ? "PASS " : "FAIL ") + which + " " + JSON.stringify({ nsfwMsg, failMsg });
+      document.title = (pass ? "PASS " : "FAIL ") + which;
+    })();
+  </script>
+</body>
+</html>
