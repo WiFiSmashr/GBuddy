@@ -30,7 +30,11 @@
    builds a streak that multiplies your XP. A session ends by itself after 15 minutes with nothing counted, and you get
    a short summary of it, titled by its length: 💨 Speedrun (under 5 min), 🏃 Solid effort (up to
    30 min), 🏋️ Endurance mode (up to 1 h), 🏅 Marathon (up to 3 h), 🐉 Dragoon (up to 6 h) and
-   👑 Goon God (over 6 h).
+   👑 Goon God (over 6 h). Click **📋 Copy** on a summary to paste it anywhere and show off your
+   session to your friends.
+
+   <img src="docs/screenshots/2-session-summary.png" width="328" alt="Example post-session summary: Endurance mode, 48 minutes, 6 videos, 2 comics, +2,880 XP and the top tags">
+
 4. **Climb the leaderboards.** The **🏆 Leaderboards** tab shows the top 10 by **Level**, by
    **Time watched** (all time, the last 7 days and the last 24 hours), by **Streak** (current and
    longest ever) and by longest **Session** (all time and the last 7 days), plus your own rank. The top 3 get
