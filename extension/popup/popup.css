@@ -105,6 +105,7 @@ button.copied { border-color: var(--ok); color: var(--ok); }
   padding: 6px 4px 8px; color: var(--muted); font-weight: 600;
 }
 .tabs .tab.on { color: var(--text); border-bottom-color: var(--accent); }
+[hidden] { display: none !important; }
 .seg { display: flex; background: var(--card); border-radius: 8px; padding: 3px; gap: 3px; }
 .seg button { flex: 1; border: none; background: none; color: var(--muted); padding: 6px; }
 .seg button.on { background: linear-gradient(90deg, var(--accent), var(--accent-2)); color: #fff; font-weight: 600; }
