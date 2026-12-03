@@ -286,10 +286,13 @@ The popup has two tabs: **Goon** (everything above) and **🏆 Leaderboards**:
   `sessionBest`. The popup turns that into an animated gold, silver or bronze name (`.medal-1` to `.medal-3` in
   `popup.css`; the animation stops for people who turn on reduced motion). The server finds the
   top 3 from IDs it keeps beside each board's rows; IDs are never sent.
-- **Developer tag:** IDs listed in the `DEV_IDS` setting in `server/wrangler.jsonc`
-  (comma-separated) get `dev: true` on their rows and in `me`, and the popup shows a purple
-  animated name (`.dev-tag`) in place of any medal color. An ID alone gives no access to an
-  account. To add or remove a developer, edit `DEV_IDS` and deploy.
+- **Developer tag:** IDs listed in `DEV_IDS` (comma-separated) get `dev: true` on their rows
+  and in `me`, and the popup shows a purple animated name (`.dev-tag`) in place of any medal
+  color. IDs never leave the server: rows only carry the flag. `DEV_IDS` is a **Cloudflare
+  secret**, so the IDs aren't in the repo. To change it, run
+  `npx wrangler secret put DEV_IDS --env=""` in `server/` and enter the new list (it takes
+  effect right away, no deploy needed). Locally, put `DEV_IDS=...` in `server/.dev.vars`
+  (git-ignored); the `test` environment uses the made-up ID `1000000001`.
 - **Others gooning right now:** the signed-in `GET /v1/leaderboards` reply has `me.othersLive`:
   users with a running session whose last heartbeat (or start) was in the last 3 minutes
   (`LIVE_WINDOW_MS`), not counting the caller or hidden users. Heartbeats come once a minute while

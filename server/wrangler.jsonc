@@ -19,10 +19,9 @@
     "NAME_COOLDOWN_DAYS": "7",
     "REGISTER_LIMIT_PER_DAY": "10",
     // How long a leaderboard page is reused before reading the database again.
-    "LEADERBOARD_CACHE_SECONDS": "60",
-    // GBuddy developers: their names get a purple tag on the leaderboards
-    // (comma-separated IDs; an ID alone gives no access to an account).
-    "DEV_IDS": ""
+    "LEADERBOARD_CACHE_SECONDS": "60"
+    // DEV_IDS (developers' purple name tag) is a Cloudflare secret, not set
+    // here, so the IDs aren't in the repo: `wrangler secret put DEV_IDS --env=""`.
   },
   // Request limits (see "rate limits" in src/index.js). Period is 10 or 60 s.
   "ratelimits": [
