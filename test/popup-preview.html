@@ -64,7 +64,8 @@
             // "quiet_one" is a developer: purple tag. #dev makes you one too.
             ...(i === 5 ? { dev: true } : {}) }));
           if (location.hash === "#hidden") return { board: m.board, rows, updatedAt: now, me: { hidden: true, rank: 0, of: 812 } };
-          return { board: m.board, rows, updatedAt: now, medal: 3, dev: location.hash === "#dev", me: { hidden: false, rank: 3, of: 812, xp: rows[2].xp, level: rows[2].level, seconds: rows[2].seconds, streak: rows[2].streak, bestStreak: rows[2].bestStreak, bestSession: rows[2].bestSession, weekSession: rows[2].weekSession } };
+          // #alone: nobody else gooning (gray dot).
+          return { board: m.board, rows, updatedAt: now, medal: 3, dev: location.hash === "#dev", othersLive: location.hash.includes("alone") ? 0 : 7, me: { hidden: false, rank: 3, of: 812, xp: rows[2].xp, level: rows[2].level, seconds: rows[2].seconds, streak: rows[2].streak, bestStreak: rows[2].bestStreak, bestSession: rows[2].bestSession, weekSession: rows[2].weekSession } };
         }
         if (m.type === "confirmAge") { fake.profile.ageConfirmed = true; fake.profile.namePrompt = true; }
         if (m.type === "dismissNamePrompt") fake.profile.namePrompt = false;

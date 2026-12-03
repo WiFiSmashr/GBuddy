@@ -290,6 +290,12 @@ The popup has two tabs: **Goon** (everything above) and **🏆 Leaderboards**:
   (comma-separated) get `dev: true` on their rows and in `me`, and the popup shows a purple
   animated name (`.dev-tag`) in place of any medal color. An ID alone gives no access to an
   account. To add or remove a developer, edit `DEV_IDS` and deploy.
+- **Others gooning right now:** the signed-in `GET /v1/leaderboards` reply has `me.othersLive`:
+  users with a running session whose last heartbeat (or start) was in the last 3 minutes
+  (`LIVE_WINDOW_MS`), not counting the caller or hidden users. Heartbeats come once a minute while
+  time counts, so a paused or abandoned session drops out within 3 minutes. The popup gets it with
+  the medal check (once a minute, no extra request) and shows it centered under the Start/End button: a pulsing red dot
+  when it's above 0, gray at 0, hidden when unknown (not signed in, or an older server).
 - **Level curve:** reaching level *L* takes `LEVEL_XP_SCALE × (L − 1)²` XP in total
   (`LEVEL_XP_SCALE = 27` in `core.js`; the server uses the same `levelForXp`). Level 50 is
   64,827 XP: 180 h of video with no streak bonus, or about 92 days at 1 h a day with a streak.
@@ -373,7 +379,7 @@ real heartbeat pace, which must never be refused.
 | `POST /v1/name` | Set or clear the display name |
 | `POST /v1/session/start`, `/v1/session/end` | Open or close the one active session |
 | `POST /v1/heartbeat` | Seconds since the last heartbeat; answers with the new totals |
-| `GET /v1/leaderboards` | Top 10 of every board (`level`, `time`, `time7d`, `time24h`, `streak`, `streakBest`, `sessionBest`, `sessionWeek`); with sign-in, also your ranks |
+| `GET /v1/leaderboards` | Top 10 of every board (`level`, `time`, `time7d`, `time24h`, `streak`, `streakBest`, `sessionBest`, `sessionWeek`); with sign-in, also your ranks, medal and `othersLive` |
 | `GET /v1/leaderboard?board=level\|time`, `/v1/leaderboard/me` | Older one-board calls, kept for older copies of the extension |
 | `POST /v1/hidden` | Hide from or show on the leaderboards |
 | `POST /v1/delete` | Delete this ID and its data |

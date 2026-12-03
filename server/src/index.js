@@ -511,6 +511,20 @@ const MEDAL_BOARDS = ["level", "time", "streak", "sessionBest"]; // streak = cur
 // place of any medal color.
 const devIds = (env) => new Set(String(env.DEV_IDS || "").split(",").map((x) => x.trim()).filter(Boolean));
 
+// "Others gooning right now": users with a running session that sent a
+// heartbeat (or started) in the last few minutes, not counting the caller or
+// anyone hidden from the leaderboards. Heartbeats come once a minute while
+// time is counting, so a paused session drops out after LIVE_WINDOW_MS.
+const LIVE_WINDOW_MS = 3 * 60 * 1000;
+async function othersLive(user, env) {
+  const r = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM users WHERE last_hb_at > ? AND session_id IS NOT NULL AND hidden = 0 AND id != ?"
+  )
+    .bind(Date.now() - LIVE_WINDOW_MS, user.id)
+    .first();
+  return r ? r.n : 0;
+}
+
 async function leaderboards(user, env) {
   const names = Object.keys(BOARDS);
   const entries = await Promise.all(names.map((n) => boardRows(n, env)));
@@ -535,6 +549,7 @@ async function leaderboards(user, env) {
     body.me = await ranksFor(user, env);
     body.me.medal = user.hidden ? 0 : medal.get(user.id) || 0;
     body.me.dev = devs.has(user.id);
+    body.me.othersLive = await othersLive(user, env);
   }
   return json(body, 200, { "cache-control": user ? "no-store" : "public, max-age=60" });
 }

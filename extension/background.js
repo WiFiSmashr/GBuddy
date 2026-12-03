@@ -1179,6 +1179,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           me: me && me[board] ? Object.assign({ hidden: me.hidden }, me[board]) : me ? { hidden: me.hidden, rank: 0, of: 0 } : null,
           medal: (me && me.medal) || 0, // your best top-3 placing on a medal board (0 = none)
           dev: !!(me && me.dev), // a GBuddy developer: purple name tag
+          // Other people in a live session right now (not you). null = unknown (not signed in, older server).
+          othersLive: me && typeof me.othersLive === "number" ? me.othersLive : null,
         };
       }
       case "setHidden": {

@@ -26,7 +26,10 @@
 
 ## How it works
 
-1. **Start a session.** Open the Goon Buddy popup and click **Start Goon Sesh**.
+1. **Start a session.** Open the Goon Buddy popup and click **Start Goon Sesh**. Just below the
+   button, the Goon tab shows how many other people are gooning right now (a pulsing 🔴 red dot when anyone
+   is, gray when nobody is). It never counts you, and people hidden from the leaderboards aren't
+   counted either.
 
    <p align="center">
      <img src="docs/screenshots/0-start-sesh.png" width="328" alt="The top of the Goon tab: name, level, XP bar, streak goal and the Start Goon Sesh button">

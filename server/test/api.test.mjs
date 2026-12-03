@@ -460,3 +460,30 @@ test("developers (DEV_IDS) get a purple tag that takes the place of a medal", as
   await call("POST", "/v1/delete", { auth: dev });
   await call("POST", "/v1/delete", { auth: other });
 });
+
+test("others gooning right now: counts live sessions, never your own, never hidden users", async () => {
+  // Each user from its own address: the test server allows 3 sign-ups per address.
+  const a = (await call("POST", "/v1/register", { ip: randomIp() })).data;
+  const b = (await call("POST", "/v1/register", { ip: randomIp() })).data;
+  // Read both counts at the same moment, so other test files starting sessions don't matter.
+  const both = async () => {
+    const [ra, rb] = await Promise.all([call("GET", "/v1/leaderboards", { auth: a }), call("GET", "/v1/leaderboards", { auth: b })]);
+    return [ra.data.me.othersLive, rb.data.me.othersLive];
+  };
+  const anon = await call("GET", "/v1/leaderboards");
+  assert.equal(anon.data.me, undefined, "nothing without signing in");
+
+  const s = (await call("POST", "/v1/session/start", { auth: a })).data;
+  let [ca, cb] = await both();
+  assert.equal(typeof ca, "number");
+  assert.equal(cb - ca, 1, "b counts a's live session; a doesn't count itself (b isn't live)");
+
+  await call("POST", "/v1/hidden", { auth: a, body: { hidden: true } });
+  [ca, cb] = await both();
+  assert.equal(cb, ca, "hidden users aren't counted");
+  await call("POST", "/v1/hidden", { auth: a, body: { hidden: false } });
+
+  await call("POST", "/v1/session/end", { auth: a, body: { session: s.session } });
+  [ca, cb] = await both();
+  assert.equal(cb, ca, "an ended session isn't counted");
+});

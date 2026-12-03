@@ -200,6 +200,7 @@ function renderGoal(seconds) {
 // GBuddy developers get a purple name tag instead, which takes the place of any medal color.
 let myMedal = 0;
 let myDev = false;
+let othersLive = null; // other people gooning right now; null = unknown
 let medalCheckedAt = 0;
 const nameClass = (m, dev) => (dev ? " dev-tag" : m >= 1 && m <= 3 ? " medal-" + m : "");
 async function refreshMedal() {
@@ -208,8 +209,24 @@ async function refreshMedal() {
   if (res && !res.error) {
     myMedal = res.medal || 0;
     myDev = !!res.dev;
+    othersLive = typeof res.othersLive === "number" ? res.othersLive : null;
   }
+  renderLive();
   if (view && !view.error && view.profile.ageConfirmed) $("displayName").className = "name" + nameClass(myMedal, myDev);
+}
+
+function renderLive() {
+  const box = $("liveNow");
+  if (othersLive === null) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  box.classList.toggle("on", othersLive > 0);
+  $("liveText").textContent =
+    othersLive === 0
+      ? "No other people gooning right now"
+      : othersLive.toLocaleString() + (othersLive === 1 ? " other person" : " other people") + " gooning right now";
 }
 
 // Past sessions beyond the newest 10, loaded only when asked for.
