@@ -38,8 +38,11 @@
    stay **Anonymous**; you can change it any time in Settings. You can also hide yourself from the
    boards entirely.
 
-   <img width="338" height="316" alt="image" src="https://github.com/user-attachments/assets/5c9ad5e7-f84d-408f-96eb-3d264f11a9b2" />
-
+<p align="center">
+  <img src="docs/screenshots/1-goon-tab.png" width="300" alt="The Goon tab during a session: level, XP bar, streak goal and live session stats">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/3-leaderboards.png" width="300" alt="The Level leaderboard with gold, silver and bronze names and level titles">
+</p>
 
 ## Ranks
 
@@ -183,6 +186,10 @@ stats**.
 - **Your choice of history.** Keep advanced stats for your last **5 up to 1,000 sessions** (10
   by default), or for **all of them**, with automatic deletion turned off. Settings shows how
   many sessions are stored and how much space they use.
+
+<p align="center">
+  <img src="docs/screenshots/6-advanced-stats.png" width="720" alt="The Advanced stats page for a session: totals, each video's screenshot, replay heat bar and tags">
+</p>
 
 ### How your data is handled
 
