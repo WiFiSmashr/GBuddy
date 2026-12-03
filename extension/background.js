@@ -10,6 +10,11 @@ const GB = globalThis.GB;
 const DEFAULT_SERVER_URL = "https://gbuddy-api.gbuddy-server.workers.dev";
 const HEARTBEAT_MS = 60 * 1000;
 
+// Days split at this device's local midnight (the server uses the same time
+// zone, sent with every request), so streaks and the daily cap follow the
+// user's own day instead of UTC.
+const localDay = (ms) => GB.dayKey(ms, GB.localOffset(ms));
+
 const DEFAULT_STATE = {
   // namePrompt: show the "pick a display name" step once, right after the 18+ check.
   profile: { xp: 0, displayName: "", ageConfirmed: false, advancedStats: false, debug: false, namePrompt: false },
@@ -101,10 +106,17 @@ function saveAdv(now) {
   }, 5000);
 }
 
+// Every key in storage, without reading the values: advanced stats can hold
+// hundreds of MB of screenshots, which get(null) would load into memory.
+// getKeys() is Chrome 130+; older browsers fall back to get(null).
+async function storageKeys() {
+  if (typeof chrome.storage.local.getKeys === "function") return chrome.storage.local.getKeys();
+  return Object.keys(await chrome.storage.local.get(null));
+}
+
 // Delete stored advanced data for every summary not in `keepIds`.
 async function pruneAdvanced(keepIds) {
-  const all = await chrome.storage.local.get(null);
-  const drop = Object.keys(all).filter((k) => k.startsWith(ADV_PREFIX) && !keepIds.has(k.slice(ADV_PREFIX.length)));
+  const drop = (await storageKeys()).filter((k) => k.startsWith(ADV_PREFIX) && !keepIds.has(k.slice(ADV_PREFIX.length)));
   if (drop.length) await chrome.storage.local.remove(drop);
 }
 
@@ -613,7 +625,7 @@ async function creditTick(msg, sender) {
   if (credit <= 0) return { counted: false, why: "already credited" };
   state.lastCreditAt = now;
 
-  const today = GB.dayKey(now);
+  const today = localDay(now);
   const day = state.days[today] || (state.days[today] = { seconds: 0, xp: 0 });
   // The server's streak once it has answered today; the local one before that.
   const srvLast = state.server.last;
@@ -657,7 +669,9 @@ async function creditTick(msg, sender) {
 
   // Queue the raw second for the server, which applies its own caps and rates.
   const pend = state.server.pending;
-  const pkey = (isScroll ? "scroll" : "video") + "|" + (event ? event.domain : "");
+  // Events are named by their id from the rules file, never by site: the
+  // server only learns that an event bonus applies, not where you watched.
+  const pkey = (isScroll ? "scroll" : "video") + "|" + (event && event.id ? event.id : "");
   pend.parts[pkey] = (pend.parts[pkey] || 0) + credit;
   pend.seconds += got.seconds;
   pend.xp += got.xp;
@@ -711,6 +725,7 @@ async function api(method, path, body, ident) {
   if (ident === undefined) ident = identity();
   const headers = {};
   if (ident) headers.authorization = "Bearer " + ident.id + "." + ident.secret;
+  headers["x-gbuddy-tz"] = String(GB.localOffset());
   if (body !== undefined) headers["content-type"] = "application/json";
   let res;
   try {
@@ -744,6 +759,9 @@ function applyServer(d) {
     displayName: d.displayName || "",
     nameChangeAllowedAt: d.nameChangeAllowedAt || 0,
     hidden: !!d.hidden,
+    flagged: !!d.flagged,
+    league: d.league || 0,
+    leagueMoved: d.leagueMoved || 0,
     at: Date.now(),
   };
   state.profile.xp = d.xp + pend.xp;
@@ -844,7 +862,7 @@ async function doSync() {
     .filter(([, s]) => s > 0)
     .map(([k, s]) => {
       const [kind, event] = k.split("|");
-      return { kind, event: event || undefined, seconds: Math.round(s * 1000) / 1000 };
+      return { kind, eventId: event || undefined, seconds: Math.round(s * 1000) / 1000 };
     });
   const r = await api("POST", "/v1/heartbeat", {
     session: srv.session.id,
@@ -957,7 +975,7 @@ async function popupState() {
   await loadRules();
   refreshFromServer();
   const now = Date.now();
-  const today = GB.dayKey(now);
+  const today = localDay(now);
   // Streak from the server once it has answered today; the local one before that.
   const srvLast = state.server.last;
   const srvToday = srvLast && srvLast.day === today;
@@ -1035,6 +1053,8 @@ async function popupState() {
       pendingSeconds: pendingSeconds(),
       nameChangeAllowedAt: srvLast ? srvLast.nameChangeAllowedAt : 0,
       hidden: !!(srvLast && srvLast.hidden),
+      flagged: !!(srvLast && srvLast.flagged),
+      league: srvLast ? srvLast.league || 0 : 0,
     },
     session: s && {
       startedAt: s.startedAt,
@@ -1056,7 +1076,23 @@ async function popupState() {
 
 // ---------- messages ----------
 
+// What content scripts (running inside web pages) may ask for. Everything
+// else (recovery code, restore, reset, server address, settings) only comes
+// from the extension's own pages: the popup and the Advanced stats page.
+const CONTENT_MESSAGES = new Set([
+  "classify", "subredditNsfw", "discordChannelNsfw", "discordCheckFailed", "subredditLookup",
+  "subredditCheckFailed", "adSeen", "pageMeta", "tick", "shot",
+]);
+function fromExtensionPage(sender) {
+  if (sender.tab && !String(sender.tab.url || "").startsWith(chrome.runtime.getURL(""))) return false;
+  return !sender.url || sender.url.startsWith(chrome.runtime.getURL(""));
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || typeof msg !== "object" || (!CONTENT_MESSAGES.has(msg.type) && !fromExtensionPage(sender))) {
+    sendResponse({ error: "Not allowed from a web page." });
+    return false;
+  }
   const run = async () => {
     switch (msg.type) {
       case "classify":
@@ -1118,8 +1154,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case "advancedUsage": {
         // Space used on this device by advanced stats (screenshots and details).
         await load();
-        const all = await chrome.storage.local.get(null);
-        const keys = Object.keys(all).filter((k) => k.startsWith(ADV_PREFIX) || k === "advLive");
+        const keys = (await storageKeys()).filter((k) => k.startsWith(ADV_PREFIX) || k === "advLive");
         const bytes = keys.length ? await chrome.storage.local.getBytesInUse(keys) : 0;
         return { bytes, sessions: keys.filter((k) => k !== "advLive").length };
       }
@@ -1168,15 +1203,34 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case "leaderboard": {
         // One board (top 10) plus your own place on it.
         await load();
-        const board = ["level", "time", "time7d", "time24h", "streak", "streakBest", "sessionBest", "sessionWeek"].includes(msg.board) ? msg.board : "level";
+        const board = ["level", "time", "time7d", "time24h", "streak", "streakBest", "sessionBest", "sessionWeek", "season"].includes(msg.board) ? msg.board : "level";
         const lb = await leaderboardData(msg.fresh);
         if (lb.error) return { error: lb.error };
         const me = lb.data.me;
+        if (board === "season") {
+          // This week's season: your league's top 10 and your place in it.
+          const season = lb.data.season;
+          if (!season) return { error: "The server doesn't have seasons yet." };
+          const mine = me && me.season;
+          const league = mine ? mine.league : 0;
+          return {
+            board,
+            season: { id: season.id, startsAt: season.startsAt, endsAt: season.endsAt },
+            league,
+            rows: season.leagues[league] || [],
+            updatedAt: lb.data.updatedAt,
+            me: mine ? Object.assign({ hidden: me.hidden, flagged: me.flagged }, mine) : null,
+            medal: (me && me.medal) || 0,
+            dev: !!(me && me.dev),
+            othersLive: me && typeof me.othersLive === "number" ? me.othersLive : null,
+          };
+        }
         return {
           board,
           rows: lb.data.boards[board] || [],
           updatedAt: lb.data.updatedAt,
-          me: me && me[board] ? Object.assign({ hidden: me.hidden }, me[board]) : me ? { hidden: me.hidden, rank: 0, of: 0 } : null,
+          me: me && me[board] ? Object.assign({ hidden: me.hidden, flagged: me.flagged }, me[board]) : me ? { hidden: me.hidden, flagged: me.flagged, rank: 0, of: 0 } : null,
+          season: me && me.season ? { league: me.season.league, rank: me.season.rank, moved: me.season.moved } : null,
           medal: (me && me.medal) || 0, // your best top-3 placing on a medal board (0 = none)
           dev: !!(me && me.dev), // a GBuddy developer: purple name tag
           // Other people in a live session right now (not you). null = unknown (not signed in, older server).

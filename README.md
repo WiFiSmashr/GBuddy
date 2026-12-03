@@ -48,7 +48,8 @@
    a short summary of it, titled by its length: 💨 Speedrun (under 5 min), 🏃 Solid effort (up to
    30 min), 🏋️ Endurance mode (up to 1 h), 🏅 Marathon (up to 3 h), 🐉 Dragoon (up to 6 h) and
    👑 Goon God (over 6 h). Click **📋 Copy** on a summary to paste it anywhere and show off your
-   session to your friends.
+   session to your friends, or **🖼️ Card** to copy a share image of it instead (if your browser
+   can't put images on the clipboard, it downloads the PNG).
 
    <p align="center">
      <img src="docs/screenshots/2-session-summary.png" width="328" alt="Example post-session summary: Endurance mode, 48 minutes, 6 videos, 2 comics, +2,880 XP and the top tags">
@@ -90,6 +91,15 @@ leaderboard. The emoji changes every 5 levels. Past level 50 you keep **🌌 Goo
 
 </details>
 
+### Seasons and leagues
+
+Every week (Monday 00:00 UTC to the next Monday) is a **season**. You play it in your **league**:
+🟫 Bronze, ⬜ Silver, 🟨 Gold, 💠 Platinum or 💎 Diamond. Everyone starts in Bronze. The
+**🏅 Season** board ranks the XP earned this week by everyone in your league. When the season
+ends, the **top 20%** of each league move up one league and the **bottom 20%** move down (green
+and red rows on the board show who's on track for which). If you earn nothing in a week, you drop a
+league too. Your league and place this week show under your streak on the Goon tab.
+
 ### Leaderboard medals
 
 The top 3 on every leaderboard get an animated name color for their place on that board:
@@ -104,7 +114,11 @@ The Goon Buddy developers always have a **💜 purple** name, everywhere, in pla
 color.
 
 **Privacy:** what you watch never leaves your browser. The Goon Buddy server only receives counts
-of seconds watched, never site names, page addresses or titles. You get a random ID instead of an
+of seconds watched, never site names, page addresses or titles. (During a site event with a
+bonus, it also learns that the event's bonus applies, by the event's name.) Days, streaks and
+the daily cap follow your own time zone, which the extension sends for that. Time counts up to
+**12 hours a day**; an account that hits that cap on 3 of the last 7 days looks like a script and is
+left off the leaderboards (it still earns XP) until that drops. You get a random ID instead of an
 account: no email, no password. Settings → Account has a **recovery code** that brings your
 progress back on another browser, and **Reset everything** deletes your data from the server.
 

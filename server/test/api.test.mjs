@@ -487,3 +487,85 @@ test("others gooning right now: counts live sessions, never your own, never hidd
   [ca, cb] = await both();
   assert.equal(cb, ca, "an ended session isn't counted");
 });
+
+test("seasons: this week's XP ranks you inside your league", async () => {
+  const tag = Math.random().toString(36).slice(2, 7);
+  const u = (await call("POST", "/v1/register", { ip: randomIp() })).data;
+  assert.equal((await call("POST", "/v1/name", { auth: u, body: { name: "Szn " + tag } })).status, 200);
+  await earn(u, "video", 2);
+  const lb = (await call("GET", "/v1/leaderboards", { auth: u })).data;
+  assert.equal(typeof lb.season.id, "string");
+  assert.equal(lb.season.endsAt - lb.season.startsAt, 7 * 86400e3);
+  assert.equal(lb.season.leagues.length, 5);
+  const rows = lb.season.leagues[0];
+  const row = rows.find((r) => r.name === "Szn " + tag);
+  assert.ok(row, "listed in Bronze");
+  assert.ok(Math.abs(row.seasonXp - 0.2) < 1e-9);
+  assert.equal(lb.me.season.league, 0);
+  assert.equal(lb.me.season.rank, row.rank);
+  assert.ok(lb.me.season.up >= 1, "someone in Bronze always moves up");
+  assert.equal(lb.me.season.down, 0, "nobody drops out of Bronze");
+  await call("POST", "/v1/hidden", { auth: u, body: { hidden: true } });
+  const hid = (await call("GET", "/v1/leaderboards", { auth: u })).data;
+  assert.equal(hid.season.leagues[0].find((r) => r.name === "Szn " + tag), undefined);
+  assert.equal(hid.me.season.rank, 0);
+  await call("POST", "/v1/delete", { auth: u });
+});
+
+test("season end: top 20% move up, bottom 20% and inactive players move down", async () => {
+  const mk = async () => (await call("POST", "/v1/register", { ip: randomIp() })).data;
+  const users = [];
+  for (let i = 0; i < 6; i++) users.push(await mk());
+  const last = new Date(Date.now() - 7 * 86400e3);
+  const monday = new Date(Date.UTC(last.getUTCFullYear(), last.getUTCMonth(), last.getUTCDate()) - ((last.getUTCDay() + 6) % 7) * 86400e3);
+  const prev = monday.toISOString().slice(0, 10);
+  // Five Silver players last season with 500..100 XP, and one Gold player who earned nothing.
+  const silver = users.slice(0, 5);
+  sql(
+    `UPDATE users SET league = 1 WHERE id IN (${silver.map((u) => `'${u.id}'`).join(",")}); ` +
+      `INSERT INTO season_xp (user_id, season, xp, seconds) VALUES ${silver.map((u, i) => `('${u.id}', '${prev}', ${500 - i * 100}, 60)`).join(", ")}; ` +
+      `UPDATE users SET league = 2 WHERE id = '${users[5].id}'; ` +
+      `UPDATE snapshot_meta SET season = '${prev}' WHERE id = 1`
+  );
+  await call("GET", "/v1/leaderboards"); // the first request of the new season applies the results
+  const me = async (u) => (await call("GET", "/v1/me", { auth: u })).data;
+  assert.deepEqual([await me(users[0])].map((m) => [m.league, m.leagueMoved])[0], [2, 1], "best Silver moves up");
+  assert.deepEqual([await me(users[2])].map((m) => [m.league, m.leagueMoved])[0], [1, 0], "middle stays");
+  assert.deepEqual([await me(users[4])].map((m) => [m.league, m.leagueMoved])[0], [0, -1], "worst Silver moves down");
+  assert.deepEqual([await me(users[5])].map((m) => [m.league, m.leagueMoved])[0], [1, -1], "inactive Gold moves down");
+  for (const u of users) await call("POST", "/v1/delete", { auth: u });
+});
+
+test("time zone: days split at the user's own midnight; changes are rate-limited", async () => {
+  const u = (await call("POST", "/v1/register", { ip: randomIp() })).data;
+  const withTz = (tz) => fetch(BASE + "/v1/me", { headers: { authorization: "Bearer " + u.id + "." + u.secret, "x-gbuddy-tz": String(tz), "cf-connecting-ip": RUN_IP } }).then((r) => r.json());
+  const dayAt = (tz) => new Date(Date.now() + tz * 60000).toISOString().slice(0, 10);
+  let m = await withTz(-600);
+  assert.equal(m.tz, -600);
+  assert.equal(m.day, dayAt(-600));
+  m = await withTz(840); // a second change within 20 hours is ignored
+  assert.equal(m.tz, -600);
+  m = await withTz(99999); // nonsense is ignored
+  assert.equal(m.tz, -600);
+  await call("POST", "/v1/delete", { auth: u });
+});
+
+test("hitting the daily cap on 3 of the last 7 days takes you off the boards", async () => {
+  const tag = Math.random().toString(36).slice(2, 7);
+  const u = (await call("POST", "/v1/register", { ip: randomIp() })).data;
+  assert.equal((await call("POST", "/v1/name", { auth: u, body: { name: "Bot " + tag } })).status, 200);
+  const day = (n) => new Date(Date.now() - n * 86400e3).toISOString().slice(0, 10);
+  sql(`INSERT INTO days (user_id, day, seconds, xp) VALUES ('${u.id}', '${day(1)}', 43200, 4320), ('${u.id}', '${day(2)}', 43200, 4320)`);
+  await earn(u, "video", 1);
+  let lb = (await call("GET", "/v1/leaderboards", { auth: u })).data;
+  assert.equal(lb.me.flagged, false, "2 capped days is fine");
+  assert.ok(lb.boards.time.find((r) => r.name === "Bot " + tag) || lb.me.time.rank > 0);
+  sql(`INSERT INTO days (user_id, day, seconds, xp) VALUES ('${u.id}', '${day(3)}', 43200, 4320)`);
+  await earn(u, "video", 1);
+  lb = (await call("GET", "/v1/leaderboards", { auth: u })).data;
+  assert.equal(lb.me.flagged, true);
+  assert.equal(lb.me.time.rank, 0);
+  assert.equal(lb.boards.time.find((r) => r.name === "Bot " + tag), undefined);
+  assert.equal((await call("GET", "/v1/me", { auth: u })).data.flagged, true, "still earns, privately");
+  await call("POST", "/v1/delete", { auth: u });
+});

@@ -78,7 +78,7 @@ Sites in the rules file's `comics.domains` count without any video:
   Opening a page counts as activity, so the first 30 s of a new page count before any scroll.
 - XP is **0.5x** (`comics.multiplier`) of what the time would normally earn, applied after the
   streak and event bonuses: a 7-day 2x streak earns 1x on a comic site.
-- Comic time counts toward the session length, the 24 h daily cap and the 5-minute streak day.
+- Comic time counts toward the session length, the 12 h daily cap and the 5-minute streak day.
 - Each comic counts once per session; pages of the same comic (`/3`, `?page=3`) are one comic.
 - Summaries show a 📖 comic count; with advanced stats on, the report names the comic read
   longest, and the Advanced stats page has a **Comics** tab (reading time, how far down the
@@ -247,10 +247,12 @@ hourly time and session lengths for the last 7 days (for the rolling boards; old
 - **Recovery code:** Settings → Account → **Copy recovery code** (`GB1-<id>-<secret>`). Pasting it
   under **Restore** in another browser or a fresh install brings the same ID and XP back.
 - **Heartbeats:** about once a minute the extension sends the seconds counted since the last one,
-  split into video (full rate) and browsing (half rate), plus the event domain if one is running.
+  split into video (full rate) and browsing (half rate), plus the event `id` if one is running
+  (never its domain: older copies of the extension sent the domain, which the server still accepts).
   The server credits at most the real time since the previous heartbeat (and at most 10 minutes in
-  one), applies the daily 24-hour cap, the streak from its own daily totals, and the event only on
-  its date, then answers with the totals. Each heartbeat carries a sequence number and a one-time
+  one), applies the daily 12-hour cap, the streak from its own daily totals, and the event only on
+  its date, then answers with the totals. The user's totals, day, hour and season rows are written
+  in one transaction (`env.DB.batch`), so they can't drift apart if a write fails partway. Each heartbeat carries a sequence number and a one-time
   nonce from the server, so repeated or copied heartbeats are refused. Starting a session on
   another device replaces the older session: only the newest one earns.
 - **Display names** are set on the server: 3–20 characters (letters, numbers, spaces, `_ - .`), a
@@ -271,6 +273,19 @@ hourly time and session lengths for the last 7 days (for the rolling boards; old
   - These limits protect the database's daily allowance. Refused requests still count toward
     Cloudflare's 100,000 Worker requests a day; only a rate-limiting rule in front of the Worker
     (which needs a custom domain) would stop that.
+- **Local days:** every request carries the device's time zone (`x-gbuddy-tz`, minutes east of
+  UTC). The server stores it (`users.tz_offset`, changed at most once every 20 hours so it can't be
+  flipped to squeeze extra days out of one) and splits days, the daily cap and streaks at the
+  user's own midnight. Until an extension sends it, days are UTC.
+- **Scripted accounts:** the server trusts the extension's seconds up to the real time that passed,
+  so a script could send heartbeats around the clock. The 12 h daily cap limits what that earns,
+  and an account that hits the cap on `FLAG_CAPPED_DAYS` (3) of the last 7 days gets
+  `flagged = 1`: it keeps earning XP and levels privately but is left off every leaderboard
+  (including the season) until that drops. It is worked out again on every heartbeat.
+- **Message senders:** content scripts (running inside web pages) may only send the page messages
+  (`tick`, `classify`, `pageMeta`, ...: `CONTENT_MESSAGES` in `background.js`). Everything else
+  (recovery code, restore, reset, server address, settings) is refused unless it comes from the
+  extension's own pages.
 - **Reset everything** (Settings) deletes the ID's data on the server too, then makes a new ID.
 - **Offline:** seconds wait in the extension and are sent when the server is reachable again, still
   limited to the real time since the last heartbeat that got through.
@@ -313,8 +328,8 @@ The popup has two tabs: **Goon** (everything above) and **🏆 Leaderboards**:
   it), its length is filed in the `sessions` table, whose rows are deleted after 7 days. One
   session here is one server session; if the extension had to open a new server session partway
   (for example after another device took over), the two halves count separately.
-- **🔥 Streak:** a day counts toward a streak once it has **5 minutes** of counted time (UTC days,
-  the same rule as the XP streak bonus). Two boards: **Current** (only streaks still alive, meaning
+- **🔥 Streak:** a day counts toward a streak once it has **5 minutes** of counted time (the user's
+  local days, the same rule as the XP streak bonus). Two boards: **Current** (only streaks still alive, meaning
   the last qualifying day is today or yesterday) and **Longest ever**. The server updates both on
   the heartbeat that takes a day past 5 minutes. Migration `0004_streaks.sql` filled them in from
   the daily totals already stored.
@@ -325,8 +340,31 @@ The popup has two tabs: **Goon** (everything above) and **🏆 Leaderboards**:
   time. For them the server keeps counted seconds per user per hour, and deletes those hourly
   rows once they are more than 7 days old.
 
+- **🏅 Season:** a season is one week, Monday 00:00 UTC to the next Monday, the same for everyone
+  (`seasonKey` in `core.js`). Each user is in a league: 🟫 Bronze, ⬜ Silver, 🟨 Gold, 💠 Platinum,
+  💎 Diamond (`users.league`, everyone starts in Bronze). The board ranks this week's XP inside your
+  own league (`season_xp`, written by each heartbeat). When a season ends, the first request of the
+  new week claims the rollover in `snapshot_meta` and applies it once: the top 20% of each league
+  (by that week's XP) move up, the bottom 20% move down, and anyone in Silver or above who earned
+  nothing that week moves down too (`leagueMoves` in `core.js`). `users.league_moved` (+1 / -1)
+  lets the popup say "You moved up to Gold last week!". Season rows older than the last season are
+  deleted. The popup shows promotion rows with a green edge and relegation rows with a red one, and
+  your league and place on the Goon tab.
+
 Each board shows the top 10 (display name or "Anonymous", never IDs) and your own rank, even
-outside the top 10. Boards refresh about once a minute. Everyone with XP is listed by default;
+outside the top 10. Boards refresh about once a minute.
+
+**How ranks scale:** working out "your rank" used to count every user on every board for every
+popup, every minute (about 20 queries, most of them reading the whole `users` or `hours` table).
+Now every board's full ranking is built into one **snapshot** at most once per
+`RANK_SNAPSHOT_SECONDS` (300) for the whole service: whoever finds it stale claims the rebuild in
+`snapshot_meta`, reads each table once, and stores the sorted `[id, score, created_at]` lists in
+`board_snapshots` (in chunks of 20,000, under D1's row size limit). Everyone else reads those few
+rows, keeps them in memory, and finds their rank with a binary search, using their own score as it
+is right now. The top-10 rows read the listed users fresh, so hiding, names and levels show up
+at once. Database reads now grow with the number of users every 5 minutes, not with the number of
+open popups. The test server uses `RANK_SNAPSHOT_SECONDS = 0`: a fresh, exact snapshot on every
+request. Everyone with XP is listed by default;
 Settings → Account → **Show me on the leaderboards** off hides you from every board while you keep
 earning XP and levels.
 
@@ -366,7 +404,13 @@ live server with a throwaway ID that it deletes. The `IP_SALT` secret is set onc
 
 Start the test server (`server/scripts/dev-test.cmd`: port 8788, a fresh database on each start,
 the `test` settings from `wrangler.jsonc` with short limits and high request limits), then run
-`npm.cmd test` in `server/`. It covers the API and also runs the real `background.js` with fake
+`npm.cmd test` in `server/` (`node --test test/*.test.mjs`; Node 22 no longer accepts a bare
+folder there). GitHub Actions runs the same server tests and the `core.js` browser tests
+(`test/tests.html`, in headless Chrome) on every push and pull request (`.github/workflows/ci.yml`).
+
+On Windows, keep the repository in a short path (for example `C:\GBuddy`): deep inside a long
+folder path, local D1 fails with `internal error; reference = ...` because the database file's
+path gets too long. It covers the API and also runs the real `background.js` with fake
 Chrome APIs against the server (`test/_harness.mjs`).
 
 To test the real request limits, also start `server/scripts/dev-limits.cmd` (port 8789); the limit
@@ -382,7 +426,7 @@ real heartbeat pace, which must never be refused.
 | `POST /v1/name` | Set or clear the display name |
 | `POST /v1/session/start`, `/v1/session/end` | Open or close the one active session |
 | `POST /v1/heartbeat` | Seconds since the last heartbeat; answers with the new totals |
-| `GET /v1/leaderboards` | Top 10 of every board (`level`, `time`, `time7d`, `time24h`, `streak`, `streakBest`, `sessionBest`, `sessionWeek`); with sign-in, also your ranks, medal and `othersLive` |
+| `GET /v1/leaderboards` | Top 10 of every board (`level`, `time`, `time7d`, `time24h`, `streak`, `streakBest`, `sessionBest`, `sessionWeek`) and this week's `season` (top 10 of each league); with sign-in, also your ranks, medal and `othersLive` |
 | `GET /v1/leaderboard?board=level\|time`, `/v1/leaderboard/me` | Older one-board calls, kept for older copies of the extension |
 | `POST /v1/hidden` | Hide from or show on the leaderboards |
 | `POST /v1/delete` | Delete this ID and its data |
@@ -441,4 +485,12 @@ There is no call that adds XP directly.
   or link are ignored.
 - `siteTagSelectors`: optional exact CSS selector per site (`"example.com": ".video-tags a"`)
   that replaces the label search on that site, for sites where the label search picks up junk.
-- `events`: `{ "domain": "example.com", "date": "YYYY-MM-DD", "multiplier": 2 }` (UTC date).
+- `events`: `{ "id": "launch-week", "domain": "example.com", "date": "YYYY-MM-DD", "multiplier": 2 }`
+  (`date` is the user's local date). The extension tells the server only the `id`, so give every
+  event one: without it, the bonus shows locally but the server doesn't credit it.
+
+## Releases
+
+Pushing a tag such as `v0.3.0` runs `.github/workflows/release.yml`: it checks the tag matches
+`manifest.json`'s version, zips the `extension/` folder and attaches it to a GitHub release
+(`GBuddy-v0.3.0.zip`), so release zips no longer need to be committed to the repository.

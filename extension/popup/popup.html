@@ -69,20 +69,24 @@
         <div class="name" id="displayName">Anonymous</div>
         <div class="level-title" id="levelTitle"></div>
         <div class="muted" id="streak"></div>
+        <div class="muted small league-line" id="leagueLine" hidden></div>
       </div>
       <div class="level"><span class="muted">LVL</span> <b id="level">1</b></div>
     </header>
 
     <div class="bar"><div id="barFill"></div></div>
     <div class="row muted small"><span id="xpText"></span><span id="nextText"></span></div>
-    <!-- Today's streak goal: fills up to 5 counted minutes, stays full until the next UTC day -->
+    <!-- Today's streak goal: fills up to 5 counted minutes, stays full until your next local midnight -->
     <div class="bar goal" id="goalBar" title="Today's streak goal"><div id="goalFill"></div></div>
     <div class="row muted small"><span id="goalText"></span><span id="goalNext"></span></div>
 
     <button id="goon" class="primary big">Start Goon Sesh</button>
     <!-- Other people gooning right now (never counts you). Comes with the leaderboards, once a minute. -->
     <div class="live-now" id="liveNow" hidden><span class="live-dot" id="liveDot"></span><span id="liveText"></span></div>
-    <button id="copyLast" class="wide" hidden>📋 Copy last session summary</button>
+    <div class="row last-row" id="lastRow" hidden>
+      <button id="copyLast">📋 Copy last session</button>
+      <button id="cardLast">🖼️ Share card</button>
+    </div>
 
     <section id="sessionBox" hidden>
       <div class="stats">
@@ -188,10 +192,12 @@
     <section id="boardTab" hidden>
       <div class="seg" id="boardSeg">
         <button class="on" data-board="level">⭐ Level</button>
-        <button data-board="time">⏱️ Time watched</button>
+        <button data-board="time">⏱️ Time</button>
         <button data-board="streak">🔥 Streak</button>
         <button data-board="session">⏳ Session</button>
+        <button data-board="season">🏅 Season</button>
       </div>
+      <div class="season-head" id="seasonHead" hidden></div>
       <div class="seg sub" id="rangeSeg" hidden>
         <button class="on" data-range="time">All time</button>
         <button data-range="time7d">7 days</button>
