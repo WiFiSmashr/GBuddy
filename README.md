@@ -160,6 +160,48 @@ That's it. Open a supported site, click **Start Goon Sesh**, and start earning X
 
 ---
 
+## Advanced stats (optional)
+
+Advanced stats is an **opt-in mode** that records much more detail about each session, all kept
+on your device. It's **off by default**. To turn it on, open Settings, switch on **Advanced
+stats**, read the notice about what gets stored, tick the **I understand** box and click **Enable advanced
+stats**.
+
+### What you get
+
+- **A richer session report.** Each session summary adds your **top 3 videos** by watch time,
+  with links, and each one's **most replayed 15 seconds**. **Copy full report** copies the summary
+  with those titles and links. The plain **Copy** button still copies only the basic summary.
+- **An Advanced stats page for every session**, opened from its summary:
+  - a **screenshot** of each video, taken about 10 seconds before you closed or switched away
+    from it;
+  - a **heat bar** showing which parts of each video you played most;
+  - the **exact parts you watched**, in order, and how many times you replayed each part;
+  - a **tag table**: every tag, with its videos and how long you watched it;
+  - a **📖 Scrolling** tab for time spent browsing without a video (comics, GIFs, subreddits):
+    reading time, how far down each page you scrolled, pages viewed and tags.
+- **Your choice of history.** Keep advanced stats for your last **5 up to 1,000 sessions** (10
+  by default), or for **all of them**, with automatic deletion turned off. Settings shows how
+  many sessions are stored and how much space they use.
+
+### How your data is handled
+
+- Everything stays **on this device**, in this browser profile. None of it is sent to the Goon
+  Buddy server or anywhere else.
+- Sessions in **incognito windows** are recorded too, if you allowed Goon Buddy in incognito.
+- Anyone who can open this browser profile can see it, **screenshots included**.
+- **Copy full report** puts video titles and links on your clipboard, so be careful where you paste it.
+- Deletion goes by **number of sessions, not time**: when a session ends and you're over your
+  limit, the oldest one is deleted. With a limit of 10 and two sessions a day, that's about 5
+  days of history. Choose **all sessions (never delete)** to keep everything; it keeps using
+  more space until you delete it. Lowering the limit deletes the extra sessions right away,
+  after asking.
+- **Turning advanced stats off deletes all of it immediately.**
+- Some sites block screenshots of their videos. Those videos show the Goon Buddy placeholder
+  image instead.
+
+---
+
 ## Updating
 
 The list of supported sites updates by itself about once an hour. To get a new version of the

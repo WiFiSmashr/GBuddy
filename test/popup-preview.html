@@ -39,7 +39,15 @@
             xpPerSec: 0.1, capped: false, match: "reddit: NSFW r/examplesub" },
         },
       };
-      fake.profile.debug = true;
+      // #readme: no debug card (for README screenshots).
+      if (!location.hash.includes("readme")) fake.profile.debug = true;
+      // #many: 23 past sessions, so the list shows 10 and a "Show all" button.
+      if (location.hash.includes("many")) for (let i = 2; i < 23; i++) fake.summaries.push({ endedAt: now - i * 86400e3, reason: "button", seconds: 600 + i * 60, xp: 60 + i, videoCount: 1, top: [] });
+      const allSums = fake.summaries.slice();
+      fake.summaries = allSums.slice(0, 10);
+      fake.summaryCount = allSums.length;
+      fake.advancedCount = allSums.filter((s) => s.advanced).length;
+      if (location.hash.includes("adv")) fake.profile.advancedStats = true;
       window.sentMessages = [];
       window.chrome = { runtime: { sendMessage: async (m) => {
         sentMessages.push(m);
@@ -62,6 +70,9 @@
           if (m.name.includes(".")) return Object.assign({}, fake, { nameError: "Names can't contain web addresses or phone numbers." });
           fake.profile.displayName = m.name; fake.profile.namePrompt = false;
         }
+        if (m.type === "allSummaries") return { summaries: allSums };
+        if (m.type === "advancedUsage") return { bytes: 3.4 * 1024 * 1024, sessions: fake.summaries.filter((s) => s.advanced).length };
+        if (m.type === "setAdvancedKeep") fake.profile.advancedKeep = m.n;
         if (m.type === "setAdvanced") {
           if (m.on && m.accepted !== true) return { error: "Advanced stats disclaimer not accepted" };
           fake.profile.advancedStats = !!m.on;

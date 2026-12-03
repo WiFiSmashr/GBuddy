@@ -83,6 +83,7 @@ test("extension registers, earns XP on the server, and ends cleanly", async () =
   v = await ext.send({ type: "getState" });
   assert.ok(Math.abs(v.profile.xp - done.data.xp) < 1e-6, "popup XP = server XP");
   assert.equal(v.summaries.length, 1);
+  assert.equal(ext.storage().summaries.length, 1, "the new summary is saved, not just in memory");
 
   // Recovery code round trip, and reset deletes the server data.
   const code = (await ext.send({ type: "getRecoveryCode" })).code;
@@ -148,4 +149,41 @@ test("rules: built-in copy until the server is reached, then the saved server co
   await back.send({ type: "confirmAge" });
   await back.send({ type: "resetAll", force: true });
   assert.equal(back.storage().serverRules.rules.version, bundled.version);
+});
+
+test("advanced stats: the number of sessions kept is a setting; lowering it deletes the older ones", async () => {
+  const summaries = Array.from({ length: 12 }, (_, i) => ({
+    id: "s" + i, endedAt: Date.now() - i * 3600e3, seconds: 600, xp: 60, videoCount: 1, top: [],
+    ...(i < 10 ? { advanced: { top: [] } } : {}),
+  }));
+  const storage = { profile: { ageConfirmed: true, advancedStats: true }, summaries };
+  for (let i = 0; i < 10; i++) storage["adv:s" + i] = { id: "s" + i, shot: "x".repeat(1000) };
+  const ext = makeExtension({ base: "http://127.0.0.1:9", storage }) // offline: no server needed;
+
+  let st = await ext.send({ type: "getState" });
+  assert.equal(st.advancedCount, 10);
+  assert.equal(st.summaries.length, 10, "the popup gets the newest 10");
+  assert.equal(st.summaryCount, 12);
+  assert.equal((await ext.send({ type: "allSummaries" })).summaries.length, 12);
+  assert.equal((await ext.send({ type: "advancedUsage" })).sessions, 10);
+
+  assert.equal((await ext.send({ type: "setAdvancedKeep", n: 7 })).error, "Not an option");
+  st = await ext.send({ type: "setAdvancedKeep", n: 5 });
+  assert.equal(st.profile.advancedKeep, 5);
+  const all = (await ext.send({ type: "allSummaries" })).summaries;
+  assert.deepEqual(all.filter((s) => s.advanced).map((s) => s.id), ["s0", "s1", "s2", "s3", "s4"]);
+  assert.equal(all.length, 12, "the summaries themselves stay");
+  assert.equal(ext.storage().summaries.filter((s) => s.advanced).length, 5, "the changed list was saved");
+  const keys = Object.keys(ext.storage()).filter((k) => k.startsWith("adv:")).sort();
+  assert.deepEqual(keys, ["adv:s0", "adv:s1", "adv:s2", "adv:s3", "adv:s4"]);
+  const usage = await ext.send({ type: "advancedUsage" });
+  assert.equal(usage.sessions, 5);
+  assert.ok(usage.bytes > 5000);
+
+  st = await ext.send({ type: "setAdvancedKeep", n: 1000 });
+  assert.equal(st.profile.advancedKeep, 1000);
+  assert.equal(st.advancedCount, 5, "raising it can't bring deleted data back");
+  st = await ext.send({ type: "setAdvancedKeep", n: 0 }); // never delete
+  assert.equal(st.profile.advancedKeep, 0);
+  assert.equal(st.advancedCount, 5);
 });

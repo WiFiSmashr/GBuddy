@@ -28,6 +28,7 @@ export function makeExtension({ base = BASE, storage: initial = {}, realHeartbea
         },
         set: async (o) => void Object.assign(storage, structuredClone(o)),
         remove: async (k) => [].concat(k).forEach((x) => delete storage[x]),
+        getBytesInUse: async (keys) => [].concat(keys).reduce((n, k) => n + (k in storage ? JSON.stringify(storage[k]).length : 0), 0),
         clear: async () => void (storage = {}),
       },
     },

@@ -41,7 +41,7 @@
     <h3>How it is handled</h3>
     <ul class="disc-list">
       <li>Stored <b>only on this device</b>, in this browser profile. It is never uploaded or shared.</li>
-      <li>Kept for your <b>last 10 sessions</b>; older sessions are deleted automatically.</li>
+      <li>Kept for your <b>last 10 sessions</b> (you can choose 5 to 1,000, or never delete, in Settings); older sessions are deleted automatically.</li>
       <li>Recorded in <b>incognito windows too</b>, if you allowed GBuddy in incognito.</li>
       <li>Anyone who can open this browser profile can see it, including the screenshots.</li>
       <li>"Copy full report" puts video titles and links on your clipboard; be careful where you paste it.</li>
@@ -113,6 +113,7 @@
     <details>
       <summary>Past sessions (<span id="sumCount">0</span>)</summary>
       <ul id="summaries"></ul>
+      <button id="showAllSummaries" class="link" hidden></button>
       <button id="clearSummaries" class="link">Clear summaries</button>
     </details>
 
@@ -125,6 +126,21 @@
         </label>
         <p class="muted small">Top 3 videos in each report, plus an Advanced stats page per session.
           Stores video links, timestamps and screenshots on this device. You'll be asked to accept first.</p>
+        <div id="advKeepRow" hidden>
+          <label class="small keep-row">Keep advanced stats for
+            <select id="advKeep">
+              <option value="5">the last 5 sessions</option>
+              <option value="10">the last 10 sessions</option>
+              <option value="25">the last 25 sessions</option>
+              <option value="50">the last 50 sessions</option>
+              <option value="100">the last 100 sessions</option>
+              <option value="250">the last 250 sessions</option>
+              <option value="500">the last 500 sessions</option>
+              <option value="1000">the last 1,000 sessions</option>
+              <option value="0">all sessions (never delete)</option>
+            </select></label>
+          <div class="muted small" id="advUsage"></div>
+        </div>
       </div>
       <div class="settings-block">
         <label class="switch-row">

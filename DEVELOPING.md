@@ -198,8 +198,19 @@ turns on after the user ticks "I understand" and clicks **Enable** (every time i
   how many times each part was played, and a per-tag table with videos and watch time.
 - **Screenshots** are read straight from the video. Sites that serve video from another domain
   block this; those videos show the GoonBuddy placeholder image.
-- **Storage:** this device only (`chrome.storage.local`, `unlimitedStorage`), last 10 sessions,
-  recorded in incognito too if allowed. Turning advanced stats off deletes all of it at once.
+- **Storage:** this device only (`chrome.storage.local`, `unlimitedStorage`), recorded in incognito
+  too if allowed. Turning advanced stats off deletes all of it at once.
+- **How many sessions:** Settings → **Keep advanced stats for the last 5 / 10 / 25 / 50 / 100 /
+  250 / 500 / 1,000 sessions, or all sessions (never delete)** (default 10,
+  `profile.advancedKeep`; `0` = never delete). The limit is a count, applied when a session ends.
+  Lowering it asks first, then deletes the older sessions' advanced data right away (their basic
+  summaries stay); raising it can't bring deleted data back. Settings also shows how many
+  sessions are stored and the space they use (`advancedUsage`).
+- **Summaries list:** the extension keeps at least 10 summaries, or as many as this setting
+  (all of them with never delete). Because that list can get long, `save()` only writes
+  `summaries` when it changed (`summariesChanged()`), and the popup state carries only the
+  newest 10 plus `summaryCount`; **Show all N sessions** fetches the rest with the
+  `allSummaries` message.
 
 ## What decides whether a page counts
 

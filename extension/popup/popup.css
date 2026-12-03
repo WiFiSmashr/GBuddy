@@ -167,3 +167,7 @@ ol.board .empty { display: block; color: var(--muted); text-align: center; paddi
 
 /* Three boards side by side: keep each label on one line */
 #boardSeg button { white-space: nowrap; padding: 6px 2px; font-size: 12px; }
+
+/* Advanced stats: how many sessions to keep */
+.keep-row { display: block; margin-top: 6px; }
+.keep-row select { width: auto; margin: 0 4px; padding: 2px 4px; }

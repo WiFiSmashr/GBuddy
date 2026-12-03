@@ -15,7 +15,7 @@ const DEFAULT_STATE = {
   profile: { xp: 0, displayName: "", ageConfirmed: false, advancedStats: false, debug: false, namePrompt: false },
   days: {}, // "YYYY-MM-DD" (UTC) -> { seconds, xp }
   session: null,
-  summaries: [], // last 10
+  summaries: [], // last 10, or more if advanced stats keep more (advancedKeep; 0 = never delete)
   lastCreditAt: 0,
   // Server link. identities: server URL -> { id, secret } (one per server, so
   // switching to a test server doesn't lose the real ID).
@@ -43,10 +43,39 @@ let saveTimer = null;
 // Advanced stats (opt-in) for the running session. Stored under its own key
 // ("advLive") so the big screenshot data isn't rewritten with every XP save.
 // When the session ends it moves to "adv:<summary id>" and advLive is cleared.
-// Only the last 10 sessions keep advanced data, matching the summaries.
+// Only the last `advancedKeep` sessions (user setting, default 10) keep advanced data.
 let adv = null; // { startedAt, videos: { videoKey: {...} } }
 let advTimer = null;
 const ADV_PREFIX = "adv:";
+// How many recent sessions keep advanced data: a choice in Settings.
+// 0 = never delete automatically.
+const ADV_KEEP_OPTIONS = [5, 10, 25, 50, 100, 250, 500, 1000, 0];
+const ADV_KEEP_DEFAULT = 10;
+function advKeep() {
+  const n = state && state.profile.advancedKeep;
+  if (n === 0) return Infinity;
+  return ADV_KEEP_OPTIONS.includes(n) ? n : ADV_KEEP_DEFAULT;
+}
+
+// The summaries list can be long (up to every session ever, with advanced
+// stats set to never delete), so it's only written when it changes, not with
+// every 2-second save, and the popup gets just the newest 10 (all on request).
+let summariesDirty = false;
+const summariesChanged = () => (summariesDirty = true);
+const POPUP_SUMMARIES = 10;
+
+// Keep advanced data only for the newest advKeep() sessions; older summaries
+// lose theirs (the summary itself stays). Deletes the stored data too.
+async function applyAdvKeep() {
+  const keep = advKeep();
+  state.summaries.forEach((sm, i) => {
+    if (i >= keep && sm.advanced) {
+      delete sm.advanced;
+      summariesChanged();
+    }
+  });
+  await pruneAdvanced(new Set(state.summaries.filter((x) => x.advanced).map((x) => x.id)));
+}
 
 // ---------- storage ----------
 
@@ -84,19 +113,28 @@ async function deleteAllAdvanced() {
   clearTimeout(advTimer);
   await chrome.storage.local.remove("advLive");
   for (const sm of state.summaries) delete sm.advanced;
+  summariesChanged();
   await pruneAdvanced(new Set());
+}
+
+// Everything except the summaries list, which is included only when it changed.
+function stateToSave() {
+  const out = Object.assign({}, state);
+  if (!summariesDirty) delete out.summaries;
+  summariesDirty = false;
+  return out;
 }
 
 function save(now) {
   if (now) {
     clearTimeout(saveTimer);
     saveTimer = null;
-    return chrome.storage.local.set(state);
+    return chrome.storage.local.set(stateToSave());
   }
   if (!saveTimer) {
     saveTimer = setTimeout(() => {
       saveTimer = null;
-      chrome.storage.local.set(state);
+      chrome.storage.local.set(stateToSave());
     }, 2000);
   }
 }
@@ -355,8 +393,9 @@ async function endSession(reason) {
       summary.advanced = await storeAdvanced(summary, s);
     }
     state.summaries.unshift(summary);
-    state.summaries = state.summaries.slice(0, 10);
-    await pruneAdvanced(new Set(state.summaries.filter((x) => x.advanced).map((x) => x.id)));
+    state.summaries = state.summaries.slice(0, Math.max(10, advKeep()));
+    summariesChanged();
+    await applyAdvKeep();
   }
   adv = null;
   await chrome.storage.local.remove("advLive");
@@ -1007,7 +1046,9 @@ async function popupState() {
       top: GB.topTerms(s.termCounts, 5),
     },
     page,
-    summaries: state.summaries,
+    summaries: state.summaries.slice(0, POPUP_SUMMARIES), // the rest: "allSummaries"
+    summaryCount: state.summaries.length,
+    advancedCount: state.summaries.filter((x) => x.advanced).length,
     rulesVersion: rules.version,
     rules: { version: rules.version, source: rulesSource, fetchedAt: rulesFetchedAt, error: rulesError },
   };
@@ -1062,6 +1103,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         else await deleteAllAdvanced();
         await save(true);
         return popupState();
+      case "setAdvancedKeep": {
+        // How many recent sessions keep advanced data. Lowering it deletes the extra ones now.
+        await load();
+        if (!ADV_KEEP_OPTIONS.includes(msg.n)) return { error: "Not an option" };
+        state.profile.advancedKeep = msg.n;
+        await applyAdvKeep();
+        await save(true);
+        return popupState();
+      }
+      case "allSummaries":
+        await load();
+        return { summaries: state.summaries };
+      case "advancedUsage": {
+        // Space used on this device by advanced stats (screenshots and details).
+        await load();
+        const all = await chrome.storage.local.get(null);
+        const keys = Object.keys(all).filter((k) => k.startsWith(ADV_PREFIX) || k === "advLive");
+        const bytes = keys.length ? await chrome.storage.local.getBytesInUse(keys) : 0;
+        return { bytes, sessions: keys.filter((k) => k !== "advLive").length };
+      }
       case "setDebug":
         await load();
         state.profile.debug = !!msg.on;
@@ -1179,6 +1240,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case "clearSummaries":
         await load();
         state.summaries = [];
+        summariesChanged();
         await pruneAdvanced(new Set());
         await save(true);
         return popupState();
@@ -1197,6 +1259,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         adv = null;
         clearTimeout(advTimer);
         state = structuredClone(DEFAULT_STATE);
+        summariesChanged();
         state.profile.ageConfirmed = true;
         state.server.url = keepUrl;
         await chrome.storage.local.clear();

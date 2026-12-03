@@ -28,6 +28,13 @@ function render(v) {
   renderDebug(v.debug);
   $("advToggle").checked = !!v.profile.advancedStats;
   $("advState").textContent = v.profile.advancedStats ? "on" : "off";
+  $("advKeepRow").hidden = !v.profile.advancedStats;
+  if (document.activeElement !== $("advKeep")) $("advKeep").value = String(v.profile.advancedKeep ?? 10);
+  const advCount = v.advancedCount;
+  if (v.profile.advancedStats && advCount !== lastAdvCount) {
+    lastAdvCount = advCount;
+    showAdvUsage();
+  }
 
   const p = v.progress;
   $("displayName").textContent = v.profile.displayName || "Anonymous";
@@ -103,13 +110,18 @@ function render(v) {
   }
 
   $("copyLast").hidden = !v.summaries.length;
-  $("sumCount").textContent = v.summaries.length;
-  // Only rebuild the list when it changes, so copy-button feedback survives the 1 s refresh.
-  const sumKey = v.summaries.map((s) => s.endedAt + (s.advanced ? "a" : "")).join(",");
+  $("sumCount").textContent = v.summaryCount;
+  // The popup gets the newest 10; "Show all" loads the rest. Only rebuild the
+  // list when it changes, so copy-button feedback survives the 1 s refresh.
+  const shown = allSummaries && allSummaries.length === v.summaryCount ? allSummaries : v.summaries;
+  if (allSummaries && shown !== allSummaries) loadAllSummaries(); // a session ended or was deleted
+  const sumKey = shown.map((s) => s.endedAt + (s.advanced ? "a" : "")).join(",");
   if ($("summaries").dataset.key !== sumKey) {
     $("summaries").dataset.key = sumKey;
-    $("summaries").replaceChildren(...v.summaries.map(summaryItem));
+    $("summaries").replaceChildren(...shown.map(summaryItem));
   }
+  $("showAllSummaries").hidden = shown.length >= v.summaryCount;
+  $("showAllSummaries").textContent = "Show all " + v.summaryCount.toLocaleString("en-US") + " sessions";
 
   $("today").textContent = GB.formatDuration(v.today.seconds) + ", " + fmtXp(v.today.xp) + " XP";
   renderRules(v.rules, v.rulesVersion);
@@ -199,6 +211,45 @@ async function refreshMedal() {
   }
   if (view && !view.error && view.profile.ageConfirmed) $("displayName").className = "name" + nameClass(myMedal, myDev);
 }
+
+// Past sessions beyond the newest 10, loaded only when asked for.
+let allSummaries = null;
+let loadingAll = false;
+async function loadAllSummaries() {
+  if (loadingAll) return;
+  loadingAll = true;
+  try {
+    const res = await send({ type: "allSummaries" });
+    if (res && Array.isArray(res.summaries)) allSummaries = res.summaries;
+  } finally {
+    loadingAll = false;
+  }
+  // Draw now if it matches what the popup knows; otherwise the next 1 s refresh does.
+  if (view && allSummaries && allSummaries.length === view.summaryCount) render(view);
+}
+$("showAllSummaries").onclick = loadAllSummaries;
+
+// Advanced stats: how many sessions keep their data, and the space it uses.
+let lastAdvCount = -1;
+async function showAdvUsage() {
+  const u = await send({ type: "advancedUsage" });
+  if (!u || u.error) return;
+  const mb = u.bytes / (1024 * 1024);
+  $("advUsage").textContent =
+    "Stored now: " + u.sessions + (u.sessions === 1 ? " session" : " sessions") + ", " +
+    (mb >= 0.1 ? mb.toFixed(1) + " MB" : Math.max(1, Math.round(u.bytes / 1024)) + " KB") + " on this device." +
+    (view && view.profile.advancedKeep === 0 ? " Nothing is deleted automatically, so this keeps growing." : "");
+}
+$("advKeep").onchange = async (e) => {
+  const n = Number(e.target.value);
+  const have = view ? view.advancedCount : 0;
+  if (n > 0 && have > n && !confirm("Keep only the last " + n + " sessions? Advanced stats for the " + (have - n) + " older ones will be deleted now.")) {
+    e.target.value = String(view ? view.profile.advancedKeep ?? 10 : 10);
+    return;
+  }
+  render(await send({ type: "setAdvancedKeep", n }));
+  showAdvUsage();
+};
 
 function setMsg(id, text, ok) {
   const el = $(id);
