@@ -18,6 +18,10 @@
 > [!IMPORTANT]
 > **This is a satire project.** It's for adults (18+) only.
 
+<p align="center">
+  <b><a href="#1-download">⬇️ Skip to download</a></b>
+</p>
+
 ---
 
 ## How it works
