@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "GBuddy (local)",
+  "name": "GBuddy",
   "version": "0.1.0",
-  "description": "Local-only GBuddy: turns explicit video watch time into XP and levels. No server, nothing leaves the device.",
+  "description": "Turns explicit watch time into XP, levels, streaks and leaderboard spots. Only seconds watched are sent, never sites or titles.",
   "permissions": ["storage", "unlimitedStorage", "alarms", "tabs", "clipboardWrite"],
   "host_permissions": ["http://*/*", "https://*/*"],
   "background": {
