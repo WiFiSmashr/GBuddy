@@ -26,13 +26,14 @@
 2. **Watch or browse.** On a supported adult site, a playing video earns XP at the full rate.
    Actively browsing (scrolling, clicking through galleries, reading comics) earns half the rate.
    Ads, hover previews and pages that aren't adult content earn nothing.
-3. **Level up.** XP raises your level. Watching on several days in a row builds a streak that
-   multiplies your XP. A session ends by itself after 15 minutes with nothing counted, and you get
+3. **Level up.** XP raises your level. Watching at least 5 minutes a day, several days in a row,
+   builds a streak that multiplies your XP. A session ends by itself after 15 minutes with nothing counted, and you get
    a short summary of it.
-4. **Climb the leaderboards.** The **🏆 Leaderboards** tab shows the top 10 by **Level** and by
-   **Time watched** (all time, the last 7 days and the last 24 hours), plus your own rank. Pick a
-   display name in Settings, or stay **Anonymous**. You can also hide yourself from the boards
-   entirely.
+4. **Climb the leaderboards.** The **🏆 Leaderboards** tab shows the top 10 by **Level**, by
+   **Time watched** (all time, the last 7 days and the last 24 hours) and by **Streak** (current
+   and longest ever), plus your own rank. You pick a display name when you set up Goon Buddy, or
+   stay **Anonymous**; you can change it any time in Settings. You can also hide yourself from the
+   boards entirely.
 
    <img width="338" height="316" alt="image" src="https://github.com/user-attachments/assets/5c9ad5e7-f84d-408f-96eb-3d264f11a9b2" />
 
@@ -85,9 +86,11 @@ browsers (**Microsoft Edge**, **Brave**, **Opera**, **Vivaldi**).
 1. Click the puzzle-piece **Extensions** icon in the toolbar, then the pin 📌 next to GBuddy,
    so its icon stays visible.
 2. Click the Goon Buddy icon and confirm that you're 18 or older.
-3. *Optional:* open Settings → Account to choose a display name, and click **Copy recovery code**.
-   Keep the code somewhere safe: it's the only way to get your progress back if you reinstall.
-4. *Optional:* to also count private windows, go back to the extensions page, click **Details** on
+3. Pick a display name for the leaderboards, or click **Stay Anonymous**. You can change it later
+   in Settings → Account.
+4. *Recommended:* open Settings → Account and click **Copy recovery code**. Keep the code somewhere
+   safe: it's the only way to get your progress back if you reinstall.
+5. *Optional:* to also count private windows, go back to the extensions page, click **Details** on
    GBuddy and turn on **Allow in Incognito** (Edge: **Allow in InPrivate**).
 
 That's it. Open a supported site, click **Start Goon Sesh**, and start earning XP.

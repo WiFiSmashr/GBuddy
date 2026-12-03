@@ -8,7 +8,7 @@
 
   const SECONDS_PER_XP = 10;           // 1 XP per 10 s of verified watch time
   const DAILY_BASE_CAP_SECONDS = 86400; // 24 h of base XP per UTC day
-  const STREAK_MIN_SECONDS = 600;       // 10 min makes a day count for the streak
+  const STREAK_MIN_SECONDS = 300;       // 5 min makes a day count for the streak
   // Index = streak day (1..7). Day 7 and beyond pay 2x.
   const STREAK_MULTIPLIERS = [1, 1, 1.1, 1.2, 1.4, 1.6, 1.8, 2];
   const SESSION_IDLE_MS = 15 * 60 * 1000;

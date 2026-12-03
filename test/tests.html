@@ -62,11 +62,11 @@
       return d;
     };
     t("streak day 1 with no history", () => eq(GB.streakDayFor({}, "2026-12-10"), 1));
-    t("streak day 4 after 3 qualifying days", () => eq(GB.streakDayFor(days(3, 600), "2026-12-09"), 4));
-    t("streak caps at 7", () => eq(GB.streakDayFor(days(20, 600), "2026-12-09"), 7));
-    t("under 10 minutes breaks streak", () => eq(GB.streakDayFor(days(3, 599), "2026-12-09"), 1));
+    t("streak day 4 after 3 qualifying days", () => eq(GB.streakDayFor(days(3, 300), "2026-12-09"), 4));
+    t("streak caps at 7", () => eq(GB.streakDayFor(days(20, 300), "2026-12-09"), 7));
+    t("under 5 minutes breaks streak", () => eq(GB.streakDayFor(days(3, 299), "2026-12-09"), 1));
     t("currentStreak counts today once qualified", () => {
-      const d = days(2, 600); d["2026-12-09"] = { seconds: 700 };
+      const d = days(2, 300); d["2026-12-09"] = { seconds: 400 };
       eq(GB.currentStreak(d, "2026-12-09"), 3);
     });
 

@@ -11,7 +11,8 @@ const DEFAULT_SERVER_URL = "https://gbuddy-api.gbuddy-server.workers.dev";
 const HEARTBEAT_MS = 60 * 1000;
 
 const DEFAULT_STATE = {
-  profile: { xp: 0, displayName: "", ageConfirmed: false, advancedStats: false, debug: false },
+  // namePrompt: show the "pick a display name" step once, right after the 18+ check.
+  profile: { xp: 0, displayName: "", ageConfirmed: false, advancedStats: false, debug: false, namePrompt: false },
   days: {}, // "YYYY-MM-DD" (UTC) -> { seconds, xp }
   session: null,
   summaries: [], // last 10
@@ -720,9 +721,17 @@ function lostIdentity() {
   state.server.error = "The server didn't recognise this ID, so a new one will be made.";
 }
 
-async function ensureIdentity() {
-  if (identity()) return identity();
-  if (!state.profile.ageConfirmed) return null;
+// One registration at a time: a name saved right after the 18+ check would
+// otherwise race the sync that is already getting an ID, and make two.
+let registering = null;
+function ensureIdentity() {
+  if (identity()) return Promise.resolve(identity());
+  if (!state.profile.ageConfirmed) return Promise.resolve(null);
+  if (!registering) registering = registerIdentity().finally(() => (registering = null));
+  return registering;
+}
+
+async function registerIdentity() {
   const url = serverUrl();
   const r = await api("POST", "/v1/register", undefined, null);
   if (r.status !== 201 || !r.data || !r.data.id) {
@@ -1072,8 +1081,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case "confirmAge":
         await load();
         state.profile.ageConfirmed = true;
+        state.profile.namePrompt = true; // next: pick a name or stay Anonymous
         await save(true);
         syncServer(); // gets an ID
+        return popupState();
+      case "dismissNamePrompt":
+        await load();
+        state.profile.namePrompt = false;
+        await save(true);
         return popupState();
       case "setName": {
         // Names live on the server, which checks them and the rename cooldown.
@@ -1085,13 +1100,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (r.status === 401) lostIdentity();
         if (r.status !== 200) return Object.assign(await popupState(), { nameError: r.error });
         applyServer(r.data);
+        state.profile.namePrompt = false;
         await save(true);
         return Object.assign(await popupState(), { nameOk: true });
       }
       case "leaderboard": {
         // One board (top 10) plus your own place on it.
         await load();
-        const board = ["level", "time", "time7d", "time24h"].includes(msg.board) ? msg.board : "level";
+        const board = ["level", "time", "time7d", "time24h", "streak", "streakBest"].includes(msg.board) ? msg.board : "level";
         const lb = await leaderboardData(msg.fresh);
         if (lb.error) return { error: lb.error };
         const me = lb.data.me;

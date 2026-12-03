@@ -101,6 +101,13 @@ async function recentDays(env, userId, today) {
   return days;
 }
 
+// The stored current streak, or 0 once a whole UTC day has passed without
+// a qualifying day (the last one is neither today nor yesterday).
+function liveStreak(user, today) {
+  const last = user.streak_day;
+  return last && (last === today || last === GB.prevDayKey(today)) ? user.streak_cur || 0 : 0;
+}
+
 function profileOf(user, days, today, env) {
   const cooldownMs = num(env, "NAME_COOLDOWN_DAYS", 7) * 86400000;
   return {
@@ -110,7 +117,8 @@ function profileOf(user, days, today, env) {
     level: GB.levelForXp(user.xp),
     today: days[today] || { seconds: 0, xp: 0 },
     day: today,
-    streak: GB.currentStreak(days, today),
+    streak: liveStreak(user, today),
+    bestStreak: user.streak_best || 0,
     streakDay: GB.streakDayFor(days, today),
     hidden: !!user.hidden,
     seconds: user.seconds || 0, // all-time counted time (the time leaderboard)
@@ -248,13 +256,25 @@ async function heartbeat(user, body, env) {
     gainedXp += got.xp;
   }
 
+  // Streaks: today qualifies once it has STREAK_MIN_SECONDS (5 min) counted.
+  // It continues the streak if yesterday was the last qualifying day.
+  let streakCur = user.streak_cur || 0;
+  let streakBest = user.streak_best || 0;
+  let streakLast = user.streak_day || null;
+  if (daySeconds >= GB.STREAK_MIN_SECONDS && streakLast !== today) {
+    streakCur = streakLast === GB.prevDayKey(today) ? streakCur + 1 : 1;
+    streakBest = Math.max(streakBest, streakCur);
+    streakLast = today;
+  }
+
   const nonce = randomToken(16);
   // Only applies if nobody else used this seq/nonce in the meantime.
   const upd = await env.DB.prepare(
-    "UPDATE users SET session_seq = ?, session_nonce = ?, last_hb_at = ?, xp = xp + ?, seconds = seconds + ? " +
+    "UPDATE users SET session_seq = ?, session_nonce = ?, last_hb_at = ?, xp = xp + ?, seconds = seconds + ?, " +
+      "streak_cur = ?, streak_best = ?, streak_day = ? " +
       "WHERE id = ? AND session_id = ? AND session_seq = ? AND session_nonce = ?"
   )
-    .bind(body.seq, nonce, now, gainedXp, gainedSeconds, user.id, user.session_id, user.session_seq, user.session_nonce)
+    .bind(body.seq, nonce, now, gainedXp, gainedSeconds, streakCur, streakBest, streakLast, user.id, user.session_id, user.session_seq, user.session_nonce)
     .run();
   if (upd.meta.changes !== 1) return fail(409, "out_of_sync", "Heartbeat out of order or repeated.");
   if (gainedSeconds > 0 || gainedXp > 0) {
@@ -279,6 +299,9 @@ async function heartbeat(user, body, env) {
   days[today] = { seconds: t.seconds + gainedSeconds, xp: t.xp + gainedXp };
   user.xp += gainedXp;
   user.session_seq = body.seq;
+  user.streak_cur = streakCur;
+  user.streak_best = streakBest;
+  user.streak_day = streakLast;
   return json(
     Object.assign(profileOf(user, days, today, env), {
       seq: body.seq,
@@ -297,8 +320,10 @@ async function heartbeat(user, body, env) {
 // "time" (all time), "time7d" (rolling last 7 days) and "time24h" (rolling
 // last 24 hours). The rolling ones use per-hour totals, so the window moves
 // an hour at a time: the current hour plus the 167 (or 23) hours before it.
+// Streaks: "streak" (current streak, only while it's alive: the last
+// qualifying day is today or yesterday) and "streakBest" (longest ever).
 // Hidden users and users with nothing in the window are left out. Rows show
-// rank, display name (or "Anonymous"), level, XP and time; never IDs.
+// rank, display name (or "Anonymous"), level, XP, time and streaks; never IDs.
 
 const HOUR_MS = 3600 * 1000;
 const hourOf = (ms) => Math.floor(ms / HOUR_MS);
@@ -307,7 +332,12 @@ const BOARDS = {
   time: { col: "seconds" },
   time7d: { hours: 7 * 24 },
   time24h: { hours: 24 },
+  streak: { col: "streak_cur", live: true },
+  streakBest: { col: "streak_best" },
 };
+const yesterdayKey = () => GB.prevDayKey(GB.dayKey(Date.now()));
+// Extra condition (and its value) for boards that only list live streaks.
+const liveCond = (b) => (b.live ? { sql: " AND streak_day >= ?", args: [yesterdayKey()] } : { sql: "", args: [] });
 const BOARD_SIZE = 10;
 const boardCache = new Map(); // board -> { at, rows }: per server instance, saves database reads
 
@@ -320,14 +350,18 @@ async function pruneHours(env, now) {
   await env.DB.prepare("DELETE FROM hours WHERE hour <= ?").bind(hourOf(now) - 7 * 24).run();
 }
 
-const toRows = (results) =>
-  results.map((r, i) => ({
+const toRows = (results) => {
+  const today = GB.dayKey(Date.now());
+  return results.map((r, i) => ({
     rank: i + 1,
     name: r.display_name || "Anonymous",
     level: GB.levelForXp(r.xp),
     xp: r.xp,
     seconds: r.seconds,
+    streak: liveStreak(r, today),
+    bestStreak: r.streak_best || 0,
   }));
+};
 
 async function boardRows(name, env) {
   const board = BOARDS[name];
@@ -337,14 +371,14 @@ async function boardRows(name, env) {
   let results;
   if (board.col) {
     ({ results } = await env.DB.prepare(
-      `SELECT display_name, xp, seconds FROM users WHERE hidden = 0 AND ${board.col} > 0 ` +
-        `ORDER BY ${board.col} DESC, created_at ASC LIMIT ?`
+      `SELECT display_name, xp, seconds, streak_cur, streak_best, streak_day FROM users ` +
+        `WHERE hidden = 0 AND ${board.col} > 0${liveCond(board).sql} ORDER BY ${board.col} DESC, created_at ASC LIMIT ?`
     )
-      .bind(BOARD_SIZE)
+      .bind(...liveCond(board).args, BOARD_SIZE)
       .all());
   } else {
     ({ results } = await env.DB.prepare(
-      "SELECT u.display_name, u.xp, SUM(h.seconds) AS seconds FROM hours h JOIN users u ON u.id = h.user_id " +
+      "SELECT u.display_name, u.xp, u.streak_cur, u.streak_best, u.streak_day, SUM(h.seconds) AS seconds FROM hours h JOIN users u ON u.id = h.user_id " +
         "WHERE h.hour > ? AND u.hidden = 0 GROUP BY h.user_id HAVING SUM(h.seconds) > 0 " +
         "ORDER BY seconds DESC, u.created_at ASC LIMIT ?"
     )
@@ -360,17 +394,21 @@ async function boardRows(name, env) {
 // `seconds` is the time inside that board's window.
 async function ranksFor(user, env) {
   const out = { hidden: !!user.hidden };
-  const base = { xp: user.xp, level: GB.levelForXp(user.xp) };
+  const today = GB.dayKey(Date.now());
+  const base = { xp: user.xp, level: GB.levelForXp(user.xp), streak: liveStreak(user, today), bestStreak: user.streak_best || 0 };
   for (const [name, b] of Object.entries(BOARDS)) {
     let mine, of, rank = 0;
     if (b.col) {
-      mine = user[b.col] || 0;
-      of = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM users WHERE hidden = 0 AND ${b.col} > 0`).first()).n;
+      const live = liveCond(b);
+      mine = b.live ? base.streak : user[b.col] || 0;
+      of = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM users WHERE hidden = 0 AND ${b.col} > 0${live.sql}`)
+        .bind(...live.args)
+        .first()).n;
       if (!user.hidden && mine > 0) {
         const ahead = await env.DB.prepare(
-          `SELECT COUNT(*) AS n FROM users WHERE hidden = 0 AND (${b.col} > ? OR (${b.col} = ? AND created_at < ?))`
+          `SELECT COUNT(*) AS n FROM users WHERE hidden = 0${live.sql} AND (${b.col} > ? OR (${b.col} = ? AND created_at < ?))`
         )
-          .bind(mine, mine, user.created_at)
+          .bind(...live.args, mine, mine, user.created_at)
           .first();
         rank = ahead.n + 1;
       }
@@ -411,7 +449,7 @@ async function leaderboards(user, env) {
 // Older extension copies: one board per call, and ranks separately.
 async function leaderboardOne(url, env) {
   const name = url.searchParams.get("board") || "level";
-  if (!BOARDS[name]) return fail(400, "bad_board", "Board must be level, time, time7d or time24h.");
+  if (!BOARDS[name]) return fail(400, "bad_board", "Board must be level, time, time7d, time24h, streak or streakBest.");
   const b = await boardRows(name, env);
   return json({ board: name, updatedAt: b.at, rows: b.rows }, 200, { "cache-control": "public, max-age=60" });
 }

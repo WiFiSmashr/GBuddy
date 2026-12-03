@@ -228,7 +228,7 @@ test("leaderboards: level (by XP) and time watched, hidden users left out", asyn
   const time = await board("time");
   assert.ok(at(time, "Scr " + tag) < at(time, "Vid " + tag), "time board ignores XP");
   const row = level[at(level, "Vid " + tag)];
-  assert.deepEqual(Object.keys(row).sort(), ["level", "name", "rank", "seconds", "xp"], "no IDs in rows");
+  assert.deepEqual(Object.keys(row).sort(), ["bestStreak", "level", "name", "rank", "seconds", "streak", "xp"], "no IDs in rows");
   assert.equal(row.rank, at(level, "Vid " + tag) + 1);
   assert.ok(level.every((r) => r.xp > 0), "nobody with 0 XP");
 
@@ -308,4 +308,50 @@ test("time boards: all time, rolling 7 days and rolling 24 hours", async () => {
   await call("POST", "/v1/delete", { auth: u });
   const after = (await call("GET", "/v1/leaderboards")).data;
   assert.equal(after.boards.time7d.find((r) => r.name === "Roll " + tag), undefined);
+});
+
+test("streaks: 5 minutes makes a day count; current and longest streak boards", async () => {
+  const tag = Math.random().toString(36).slice(2, 7);
+  const mk = async (name) => {
+    const u = (await call("POST", "/v1/register", { ip: randomIp() })).data;
+    assert.equal((await call("POST", "/v1/name", { auth: u, body: { name } })).status, 200);
+    return u;
+  };
+  const day = (n) => new Date(Date.now() - n * 86400e3).toISOString().slice(0, 10);
+  const a = await mk("Strk " + tag);
+  const b = await mk("Old " + tag);
+  // a: a 3-day streak up to yesterday (best 5), and 4:59 already counted today.
+  sql(`UPDATE users SET streak_cur = 3, streak_best = 5, streak_day = '${day(1)}' WHERE id = '${a.id}'`);
+  sql(`INSERT INTO days (user_id, day, seconds, xp) VALUES ('${a.id}', '${day(0)}', 299, 0)`);
+  // b: a 9-day streak that ended 3 days ago: longest board only.
+  sql(`UPDATE users SET streak_cur = 9, streak_best = 9, streak_day = '${day(3)}' WHERE id = '${b.id}'`);
+
+  let me = (await call("GET", "/v1/me", { auth: a })).data;
+  assert.equal(me.streak, 3, "today doesn't count yet at 4:59");
+  await earn(a, "video", 2); // 5:01 today: the streak goes on
+  me = (await call("GET", "/v1/me", { auth: a })).data;
+  assert.equal(me.streak, 4);
+  assert.equal(me.bestStreak, 5);
+  await earn(a, "video", 1); // a second heartbeat the same day doesn't add another day
+  assert.equal((await call("GET", "/v1/me", { auth: a })).data.streak, 4);
+
+  const lb = (await call("GET", "/v1/leaderboards", { auth: b })).data;
+  const row = (board, name) => lb.boards[board].find((r) => r.name === name);
+  assert.equal(row("streak", "Strk " + tag).streak, 4);
+  assert.equal(row("streakBest", "Strk " + tag).bestStreak, 5);
+  assert.equal(row("streak", "Old " + tag), undefined, "a broken streak isn't current");
+  assert.equal(row("streakBest", "Old " + tag).bestStreak, 9);
+  assert.equal(lb.me.streak.rank, 0);
+  assert.equal(lb.me.streakBest.rank, lb.boards.streakBest.findIndex((r) => r.name === "Old " + tag) + 1);
+  assert.equal((await call("GET", "/v1/me", { auth: b })).data.streak, 0);
+
+  // Hidden: off both streak boards.
+  await call("POST", "/v1/hidden", { auth: a, body: { hidden: true } });
+  const hid = (await call("GET", "/v1/leaderboards", { auth: a })).data;
+  for (const name of ["streak", "streakBest"]) {
+    assert.equal(hid.boards[name].find((r) => r.name === "Strk " + tag), undefined, name);
+    assert.equal(hid.me[name].rank, 0, name);
+  }
+  await call("POST", "/v1/delete", { auth: a });
+  await call("POST", "/v1/delete", { auth: b });
 });

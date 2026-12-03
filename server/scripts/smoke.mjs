@@ -47,5 +47,6 @@ check((await call("POST", "/v1/hidden", auth, { hidden: false })).status === 401
 const lbs = await call("GET", "/v1/leaderboards");
 check(lbs.status === 200 && Array.isArray(lbs.data.boards.level), "combined leaderboards");
 check(Array.isArray(lbs.data.boards.time7d) && Array.isArray(lbs.data.boards.time24h), "7-day and 24-hour boards");
+check(Array.isArray(lbs.data.boards.streak) && Array.isArray(lbs.data.boards.streakBest), "streak boards");
 const over = await call("GET", "/v1/me", auth);
 check(over.status === 429 && over.data.error === "rate_limited", "4th automatic call in a minute is refused (rate limit on)");

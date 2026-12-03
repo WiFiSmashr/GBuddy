@@ -17,10 +17,12 @@ function render(v) {
     document.body.textContent = "GBuddy error: " + (v && v.error);
     return;
   }
+  const naming = v.profile.ageConfirmed && !!v.profile.namePrompt;
   $("gate").hidden = v.profile.ageConfirmed;
-  $("advDisclaimer").hidden = !disclaimerOpen;
-  $("app").hidden = !v.profile.ageConfirmed || disclaimerOpen;
-  if (!v.profile.ageConfirmed) return;
+  $("namePrompt").hidden = !naming;
+  $("advDisclaimer").hidden = !disclaimerOpen || naming;
+  $("app").hidden = !v.profile.ageConfirmed || disclaimerOpen || naming;
+  if (!v.profile.ageConfirmed || naming) return;
 
   $("debugToggle").checked = !!v.profile.debug;
   renderDebug(v.debug);
@@ -337,7 +339,34 @@ async function act(msg) {
   render(await send(msg));
 }
 
-$("confirmAge").onclick = () => act({ type: "confirmAge" });
+$("confirmAge").onclick = async () => {
+  await act({ type: "confirmAge" });
+  $("promptName").focus();
+};
+// The name step after the 18+ gate: save a name, or stay Anonymous.
+async function savePromptName() {
+  const name = $("promptName").value.trim();
+  if (!name) return act({ type: "dismissNamePrompt" });
+  if (name.length < 3 || name.length > 20) {
+    setMsg("promptMsg", "Names must be 3 to 20 characters.");
+    return;
+  }
+  setMsg("promptMsg", "Saving…", true);
+  $("promptSave").disabled = true;
+  try {
+    const res = await send({ type: "setName", name });
+    setMsg("promptMsg", res.nameError || "", false);
+    render(res);
+    if (res.nameError) $("promptName").focus();
+  } finally {
+    $("promptSave").disabled = false;
+  }
+}
+$("promptSave").onclick = savePromptName;
+$("promptName").onkeydown = (e) => {
+  if (e.key === "Enter") savePromptName();
+};
+$("promptSkip").onclick = () => act({ type: "dismissNamePrompt" });
 $("goon").onclick = () => act({ type: view && view.session ? "end" : "start" });
 $("copyLast").onclick = () => {
   if (view && view.summaries.length) copyText(GB.buildSummary(view.summaries[0]), $("copyLast"));
@@ -432,12 +461,16 @@ $("showOnBoards").onchange = async (e) => {
 // ---------- Goon / Leaderboards tabs ----------
 
 let tab = localStorage.getItem("gbTab") === "board" ? "board" : "goon";
-// Board shown: "level", or a time-watched window ("time" = all time,
-// "time7d" = last 7 days, "time24h" = last 24 hours).
+// Board shown: "level"; a time-watched window ("time" = all time,
+// "time7d" = last 7 days, "time24h" = last 24 hours); or a streak board
+// ("streak" = current streak, "streakBest" = longest streak ever).
 const RANGES = { time: "all time", time7d: "last 7 days", time24h: "last 24 hours" };
-let kind = localStorage.getItem("gbBoard") === "time" ? "time" : "level";
+const STREAKS = { streak: "current streaks", streakBest: "longest streaks ever" };
+let kind = ["time", "streak"].includes(localStorage.getItem("gbBoard")) ? localStorage.getItem("gbBoard") : "level";
 let range = RANGES[localStorage.getItem("gbRange")] ? localStorage.getItem("gbRange") : "time";
-let board = kind === "level" ? "level" : range;
+let streakRange = STREAKS[localStorage.getItem("gbStreak")] ? localStorage.getItem("gbStreak") : "streak";
+const boardFor = () => (kind === "time" ? range : kind === "streak" ? streakRange : "level");
+let board = boardFor();
 const boardData = {}; // board -> { at, res }
 const boardLoading = {}; // board -> a request is out
 const MEDALS = ["🥇", "🥈", "🥉"];
@@ -453,10 +486,12 @@ function showTab(name) {
 
 // `quiet`: the once-a-second timer; only fetches (and redraws) when the data is a minute old.
 async function loadBoard(quiet) {
-  board = kind === "level" ? "level" : range;
+  board = boardFor();
   for (const b of document.querySelectorAll("#boardSeg button")) b.classList.toggle("on", b.dataset.board === kind);
   for (const b of document.querySelectorAll("#rangeSeg button")) b.classList.toggle("on", b.dataset.range === range);
+  for (const b of document.querySelectorAll("#streakSeg button")) b.classList.toggle("on", b.dataset.streak === streakRange);
   $("rangeSeg").hidden = kind !== "time";
+  $("streakSeg").hidden = kind !== "streak";
   const have = boardData[board];
   if (quiet && have && Date.now() - have.at < 60000) return;
   if (have) renderBoard(have.res);
@@ -486,16 +521,26 @@ function renderBoard(res) {
     return;
   }
   const me = res.me;
-  const isTime = res.board !== "level";
-  const when = RANGES[res.board] || "all time";
-  const value = (r) => (isTime ? GB.formatShortDuration(r.seconds) : "Lv " + r.level);
-  const detail = (r) => (isTime ? "Lv " + r.level : fmtXp(r.xp) + " XP");
+  const isTime = !!RANGES[res.board];
+  const isStreak = !!STREAKS[res.board];
+  const when = RANGES[res.board] || STREAKS[res.board] || "all time";
+  const days = (n) => n + (n === 1 ? " day" : " days");
+  const value = (r) =>
+    isTime ? GB.formatShortDuration(r.seconds)
+    : res.board === "streak" ? "🔥 " + days(r.streak || 0)
+    : res.board === "streakBest" ? "🔥 " + days(r.bestStreak || 0)
+    : "Lv " + r.level;
+  const detail = (r) => (isTime || isStreak ? "Lv " + r.level : fmtXp(r.xp) + " XP");
 
   const meBox = $("boardMe");
   if (!me) meBox.textContent = "Connecting to the server…";
   else if (me.hidden) meBox.textContent = "🙈 You're hidden from the leaderboards (Settings → Account).";
   else if (!me.rank) {
-    meBox.textContent = !isTime
+    meBox.textContent = isStreak
+      ? res.board === "streak"
+        ? "Watch 5 minutes today to start a streak."
+        : "Watch 5 minutes in a day to get on this board."
+      : !isTime
       ? "Earn some XP to get on this board."
       : res.board === "time"
       ? "Watch something to get on this board."
@@ -511,7 +556,12 @@ function renderBoard(res) {
   if (!res.rows.length) {
     const li = document.createElement("li");
     li.className = "empty";
-    li.textContent = res.board === "time7d" || res.board === "time24h" ? "Nobody has watched anything in the " + when + "." : "Nobody on this board yet.";
+    li.textContent =
+      res.board === "time7d" || res.board === "time24h"
+        ? "Nobody has watched anything in the " + when + "."
+        : res.board === "streak"
+        ? "Nobody has a streak going right now."
+        : "Nobody on this board yet.";
     list.replaceChildren(li);
   } else {
     list.replaceChildren(
@@ -536,7 +586,7 @@ function renderBoard(res) {
     );
   }
   $("boardNote").textContent =
-    "Top " + res.rows.length + " · " + (isTime ? when : "all time") + " · updated " +
+    "Top " + res.rows.length + " · " + when + " · updated " +
     new Date(res.updatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
@@ -545,6 +595,13 @@ for (const b of document.querySelectorAll("#boardSeg button")) {
   b.onclick = () => {
     kind = b.dataset.board;
     localStorage.setItem("gbBoard", kind);
+    loadBoard();
+  };
+}
+for (const b of document.querySelectorAll("#streakSeg button")) {
+  b.onclick = () => {
+    streakRange = b.dataset.streak;
+    localStorage.setItem("gbStreak", streakRange);
     loadBoard();
   };
 }

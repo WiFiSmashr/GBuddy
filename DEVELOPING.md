@@ -78,7 +78,7 @@ Sites in the rules file's `comics.domains` count without any video:
   Opening a page counts as activity, so the first 30 s of a new page count before any scroll.
 - XP is **0.5x** (`comics.multiplier`) of what the time would normally earn, applied after the
   streak and event bonuses: a 7-day 2x streak earns 1x on a comic site.
-- Comic time counts toward the session length, the 24 h daily cap and the 10-minute streak day.
+- Comic time counts toward the session length, the 24 h daily cap and the 5-minute streak day.
 - Each comic counts once per session; pages of the same comic (`/3`, `?page=3`) are one comic.
 - Summaries show a 📖 comic count; with advanced stats on, the report names the comic read
   longest, and the Advanced stats page has a **Comics** tab (reading time, how far down the
@@ -227,11 +227,12 @@ Everyone has the new rules within about an hour.
 ## Server
 
 A Cloudflare Worker with a D1 database, in `server/`. It stores only a random 10-digit ID, a hash
-of the device secret, the display name, total XP and time, daily totals, and hourly time for the
-last 7 days (for the rolling time boards; older hours are deleted).
+of the device secret, the display name, total XP and time, daily totals, current and longest streak, and hourly time
+for the last 7 days (for the rolling time boards; older hours are deleted).
 
-- **ID:** after the 18+ confirmation the extension asks the server for an ID and a secret. The secret
-  stays in the extension; the server keeps only its SHA-256 hash. Every call sends both over HTTPS.
+- **ID:** after the 18+ confirmation the extension asks the server for an ID and a secret, and the
+  popup asks once for a display name (or Anonymous; changeable later in Settings → Account). The
+  secret stays in the extension; the server keeps only its SHA-256 hash. Every call sends both over HTTPS.
 - **Recovery code:** Settings → Account → **Copy recovery code** (`GB1-<id>-<secret>`). Pasting it
   under **Restore** in another browser or a fresh install brings the same ID and XP back.
 - **Heartbeats:** about once a minute the extension sends the seconds counted since the last one,
@@ -268,6 +269,11 @@ last 7 days (for the rolling time boards; older hours are deleted).
 The popup has two tabs: **Goon** (everything above) and **🏆 Leaderboards**:
 
 - **⭐ Level:** all time, ranked by XP (which decides the level). Rows show level and XP.
+- **🔥 Streak:** a day counts toward a streak once it has **5 minutes** of counted time (UTC days,
+  the same rule as the XP streak bonus). Two boards: **Current** (only streaks still alive, meaning
+  the last qualifying day is today or yesterday) and **Longest ever**. The server updates both on
+  the heartbeat that takes a day past 5 minutes. Migration `0004_streaks.sql` filled them in from
+  the daily totals already stored.
 - **⏱️ Time watched:** ranked by counted time, independent of XP (streak and event bonuses
   don't change it; browsing time counts as time, at its full length), with three windows:
   **All time**, **7 days** and **24 hours**. The 7-day and 24-hour boards are rolling: they count
@@ -328,11 +334,11 @@ real heartbeat pace, which must never be refused.
 | Call | What it does |
 | --- | --- |
 | `POST /v1/register` | New ID and secret |
-| `GET /v1/me` | XP, level, today, streak, name |
+| `GET /v1/me` | XP, level, today, current and longest streak, name |
 | `POST /v1/name` | Set or clear the display name |
 | `POST /v1/session/start`, `/v1/session/end` | Open or close the one active session |
 | `POST /v1/heartbeat` | Seconds since the last heartbeat; answers with the new totals |
-| `GET /v1/leaderboards` | Top 10 of every board (`level`, `time`, `time7d`, `time24h`); with sign-in, also your ranks |
+| `GET /v1/leaderboards` | Top 10 of every board (`level`, `time`, `time7d`, `time24h`, `streak`, `streakBest`); with sign-in, also your ranks |
 | `GET /v1/leaderboard?board=level\|time`, `/v1/leaderboard/me` | Older one-board calls, kept for older copies of the extension |
 | `POST /v1/hidden` | Hide from or show on the leaderboards |
 | `POST /v1/delete` | Delete this ID and its data |

@@ -14,6 +14,19 @@
     <button id="confirmAge" class="primary">I am 18 or older</button>
   </section>
 
+  <!-- Display name, asked once right after the 18+ gate -->
+  <section id="namePrompt" hidden>
+    <h1>Pick a display name</h1>
+    <p>This is how you'll appear on the leaderboards. Or stay <b>Anonymous</b>: you'll still be ranked, just without a name.</p>
+    <label class="small">Display name (3–20 characters)
+      <input id="promptName" maxlength="20" placeholder="Anonymous" autocomplete="off">
+    </label>
+    <div class="small" id="promptMsg"></div>
+    <button id="promptSave" class="primary">Save name</button>
+    <button id="promptSkip" class="link">Stay Anonymous</button>
+    <p class="muted small">You can change it any time in Settings → Account.</p>
+  </section>
+
   <!-- Advanced stats disclaimer: must be accepted every time advanced stats are turned on -->
   <section id="advDisclaimer" hidden>
     <h1>📊 Advanced stats</h1>
@@ -154,11 +167,16 @@
       <div class="seg" id="boardSeg">
         <button class="on" data-board="level">⭐ Level</button>
         <button data-board="time">⏱️ Time watched</button>
+        <button data-board="streak">🔥 Streak</button>
       </div>
       <div class="seg sub" id="rangeSeg" hidden>
         <button class="on" data-range="time">All time</button>
         <button data-range="time7d">7 days</button>
         <button data-range="time24h">24 hours</button>
+      </div>
+      <div class="seg sub" id="streakSeg" hidden>
+        <button class="on" data-streak="streak">Current</button>
+        <button data-streak="streakBest">Longest ever</button>
       </div>
       <div class="board-me" id="boardMe"></div>
       <ol class="board" id="boardList"></ol>

@@ -10,7 +10,8 @@
     const stub = `<base href="/extension/popup/"><script>
       const now = Date.now();
       const fake = {
-        profile: { xp: 5230, displayName: "TestUser", ageConfirmed: true },
+        // #new: the age gate; after it, the name step.
+        profile: { xp: 5230, displayName: "TestUser", ageConfirmed: location.hash !== "#new" },
         progress: { level: 11, floor: 5000, next: 6050, fraction: 0.22 },
         today: { seconds: 2900, xp: 310 },
         streak: 3, multiplier: 1.2,
@@ -45,9 +46,16 @@
         if (m.type === "leaderboard") {
           const names = ["NightOwl", "Anonymous", "TestUser", "Sir Clicksalot", "Anonymous", "quiet_one", "Marathoner", "Anonymous"];
           const rows = names.map((name, i) => ({ rank: i + 1, name, xp: 90000 / (i + 1), level: Math.floor(Math.sqrt(90000 / (i + 1) / 50)) + 1,
-            seconds: (m.board === "time" ? 400000 : 250000) / (i + 1.3) }));
+            seconds: (m.board === "time" ? 400000 : 250000) / (i + 1.3),
+            streak: Math.max(1, 40 - i * 5), bestStreak: Math.max(2, 120 - i * 13) }));
           if (location.hash === "#hidden") return { board: m.board, rows, updatedAt: now, me: { hidden: true, rank: 0, of: 812 } };
-          return { board: m.board, rows, updatedAt: now, me: { hidden: false, rank: 3, of: 812, xp: rows[2].xp, level: rows[2].level, seconds: rows[2].seconds } };
+          return { board: m.board, rows, updatedAt: now, me: { hidden: false, rank: 3, of: 812, xp: rows[2].xp, level: rows[2].level, seconds: rows[2].seconds, streak: rows[2].streak, bestStreak: rows[2].bestStreak } };
+        }
+        if (m.type === "confirmAge") { fake.profile.ageConfirmed = true; fake.profile.namePrompt = true; }
+        if (m.type === "dismissNamePrompt") fake.profile.namePrompt = false;
+        if (m.type === "setName") {
+          if (m.name.includes(".")) return Object.assign({}, fake, { nameError: "Names can't contain web addresses or phone numbers." });
+          fake.profile.displayName = m.name; fake.profile.namePrompt = false;
         }
         if (m.type === "setAdvanced") {
           if (m.on && m.accepted !== true) return { error: "Advanced stats disclaimer not accepted" };

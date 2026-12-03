@@ -128,3 +128,13 @@ ol.board .empty { display: block; color: var(--muted); text-align: center; paddi
 .seg.sub { margin-top: 6px; padding: 2px; }
 .seg.sub button { padding: 4px; font-size: 11px; }
 .seg.sub button.on { background: rgba(139, 92, 246, .35); }
+
+/* Name step after the 18+ gate */
+#namePrompt label { display: block; margin: 12px 0 4px; }
+#namePrompt input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 8px; font-size: 14px; }
+#namePrompt .primary { display: block; width: 100%; margin-top: 10px; }
+#namePrompt .link { display: block; margin: 10px auto 0; }
+#namePrompt .muted { text-align: center; margin-top: 12px; }
+
+/* Three boards side by side: keep each label on one line */
+#boardSeg button { white-space: nowrap; padding: 6px 2px; font-size: 12px; }
