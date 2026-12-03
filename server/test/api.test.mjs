@@ -228,7 +228,7 @@ test("leaderboards: level (by XP) and time watched, hidden users left out", asyn
   const time = await board("time");
   assert.ok(at(time, "Scr " + tag) < at(time, "Vid " + tag), "time board ignores XP");
   const row = level[at(level, "Vid " + tag)];
-  assert.deepEqual(Object.keys(row).sort(), ["bestStreak", "level", "name", "rank", "seconds", "streak", "xp"], "no IDs in rows");
+  assert.deepEqual(Object.keys(row).sort(), ["bestSession", "bestStreak", "level", "name", "rank", "seconds", "streak", "xp"], "no IDs in rows");
   assert.equal(row.rank, at(level, "Vid " + tag) + 1);
   assert.ok(level.every((r) => r.xp > 0), "nobody with 0 XP");
 
@@ -354,4 +354,46 @@ test("streaks: 5 minutes makes a day count; current and longest streak boards", 
   }
   await call("POST", "/v1/delete", { auth: a });
   await call("POST", "/v1/delete", { auth: b });
+});
+
+test("sessions: longest ever and longest in the last 7 days", async () => {
+  const tag = Math.random().toString(36).slice(2, 7);
+  const u = (await call("POST", "/v1/register", { ip: randomIp() })).data;
+  assert.equal((await call("POST", "/v1/name", { auth: u, body: { name: "Sess " + tag } })).status, 200);
+  const name = "Sess " + tag;
+  await earn(u, "video", 2); // a finished 2 s session
+
+  // A running session of 3 s (two heartbeats), not ended yet.
+  const s = (await call("POST", "/v1/session/start", { auth: u })).data;
+  let seq = 0, nonce = s.nonce;
+  for (const secs of [1, 2]) {
+    await sleep(secs * 1000 + 200);
+    const r = await call("POST", "/v1/heartbeat", { auth: u, body: { session: s.session, seq: ++seq, nonce, parts: [{ kind: "video", seconds: secs }] } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    nonce = r.data.nonce;
+  }
+  let lb = (await call("GET", "/v1/leaderboards", { auth: u })).data;
+  const row = (b) => lb.boards[b].find((r) => r.name === name);
+  assert.equal(row("sessionBest").bestSession, 3, "running session already counts as longest");
+  assert.equal(row("sessionWeek").weekSession, 3);
+  assert.equal(lb.me.sessionWeek.weekSession, 3);
+  assert.equal(lb.me.sessionWeek.rank, lb.boards.sessionWeek.findIndex((r) => r.name === name) + 1);
+  assert.equal((await call("GET", "/v1/me", { auth: u })).data.bestSession, 3);
+
+  // An older, longer session (10 days ago): longest ever, but not in the last 7 days.
+  sql(`INSERT INTO sessions (user_id, ended_at, seconds) VALUES ('${u.id}', ${Date.now() - 10 * 86400e3}, 500)`);
+  sql(`UPDATE users SET session_best = 500 WHERE id = '${u.id}'`);
+  // Starting a new session files the running one (3 s) without a session/end.
+  await earn(u, "video", 1);
+  lb = (await call("GET", "/v1/leaderboards", { auth: u })).data;
+  assert.equal(row("sessionBest").bestSession, 500);
+  assert.equal(row("sessionWeek").weekSession, 3, "the filed 3 s session, not the 10-day-old one");
+
+  await call("POST", "/v1/hidden", { auth: u, body: { hidden: true } });
+  const hid = (await call("GET", "/v1/leaderboards", { auth: u })).data;
+  for (const b of ["sessionBest", "sessionWeek"]) {
+    assert.equal(hid.boards[b].find((r) => r.name === name), undefined, b);
+    assert.equal(hid.me[b].rank, 0, b);
+  }
+  await call("POST", "/v1/delete", { auth: u });
 });

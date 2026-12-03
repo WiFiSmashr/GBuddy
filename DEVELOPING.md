@@ -227,8 +227,8 @@ Everyone has the new rules within about an hour.
 ## Server
 
 A Cloudflare Worker with a D1 database, in `server/`. It stores only a random 10-digit ID, a hash
-of the device secret, the display name, total XP and time, daily totals, current and longest streak, and hourly time
-for the last 7 days (for the rolling time boards; older hours are deleted).
+of the device secret, the display name, total XP and time, daily totals, current and longest streak, the running and longest session length, and
+hourly time and session lengths for the last 7 days (for the rolling boards; older rows are deleted).
 
 - **ID:** after the 18+ confirmation the extension asks the server for an ID and a secret, and the
   popup asks once for a display name (or Anonymous; changeable later in Settings → Account). The
@@ -269,6 +269,14 @@ for the last 7 days (for the rolling time boards; older hours are deleted).
 The popup has two tabs: **Goon** (everything above) and **🏆 Leaderboards**:
 
 - **⭐ Level:** all time, ranked by XP (which decides the level). Rows show level and XP.
+- **⏳ Session:** the longest single session, by counted time, with its title (💨 Speedrun ...
+  👑 Goon God, from `tierFor` in `core.js`). Two boards: **All time** and **7 days** (sessions that
+  ended, or are still running, in the last 7 days). The running session's length and the longest
+  ever live on the user's row and are updated by each heartbeat, so this adds no database write per
+  heartbeat. When a session ends, or a new one replaces it (the browser was closed without ending
+  it), its length is filed in the `sessions` table, whose rows are deleted after 7 days. One
+  session here is one server session; if the extension had to open a new server session partway
+  (for example after another device took over), the two halves count separately.
 - **🔥 Streak:** a day counts toward a streak once it has **5 minutes** of counted time (UTC days,
   the same rule as the XP streak bonus). Two boards: **Current** (only streaks still alive, meaning
   the last qualifying day is today or yesterday) and **Longest ever**. The server updates both on
@@ -338,7 +346,7 @@ real heartbeat pace, which must never be refused.
 | `POST /v1/name` | Set or clear the display name |
 | `POST /v1/session/start`, `/v1/session/end` | Open or close the one active session |
 | `POST /v1/heartbeat` | Seconds since the last heartbeat; answers with the new totals |
-| `GET /v1/leaderboards` | Top 10 of every board (`level`, `time`, `time7d`, `time24h`, `streak`, `streakBest`); with sign-in, also your ranks |
+| `GET /v1/leaderboards` | Top 10 of every board (`level`, `time`, `time7d`, `time24h`, `streak`, `streakBest`, `sessionBest`, `sessionWeek`); with sign-in, also your ranks |
 | `GET /v1/leaderboard?board=level\|time`, `/v1/leaderboard/me` | Older one-board calls, kept for older copies of the extension |
 | `POST /v1/hidden` | Hide from or show on the leaderboards |
 | `POST /v1/delete` | Delete this ID and its data |

@@ -119,6 +119,7 @@ function profileOf(user, days, today, env) {
     day: today,
     streak: liveStreak(user, today),
     bestStreak: user.streak_best || 0,
+    bestSession: user.session_best || 0, // longest session ever, counted seconds
     streakDay: GB.streakDayFor(days, today),
     hidden: !!user.hidden,
     seconds: user.seconds || 0, // all-time counted time (the time leaderboard)
@@ -187,22 +188,38 @@ async function setName(user, body, env) {
 }
 
 // A new session replaces any older one: only the newest session earns.
+// Files the running session's length (if it counted anything) in `sessions`,
+// for the 7-day longest-session board. With `sessionId`, only if that session is the running one.
+function fileSession(env, userId, now, sessionId) {
+  return env.DB.prepare(
+    "INSERT INTO sessions (user_id, ended_at, seconds) SELECT id, COALESCE(last_hb_at, ?), session_seconds FROM users " +
+      "WHERE id = ? AND session_seconds > 0" + (sessionId === undefined ? "" : " AND session_id = ?")
+  ).bind(...[now, userId].concat(sessionId === undefined ? [] : [sessionId]));
+}
+
 async function startSession(user, env) {
   const id = randomToken(12);
   const nonce = randomToken(16);
   const now = Date.now();
-  await env.DB.prepare("UPDATE users SET session_id = ?, session_seq = 0, session_nonce = ?, last_hb_at = ? WHERE id = ?")
-    .bind(id, nonce, now, user.id)
-    .run();
+  // A session that was never ended (browser closed) is filed when the next one starts.
+  await env.DB.batch([
+    fileSession(env, user.id, now),
+    env.DB.prepare(
+      "UPDATE users SET session_id = ?, session_seq = 0, session_nonce = ?, last_hb_at = ?, session_seconds = 0 WHERE id = ?"
+    ).bind(id, nonce, now, user.id),
+  ]);
   return json({ session: id, seq: 0, nonce });
 }
 
 async function endSession(user, body, env) {
-  await env.DB.prepare(
-    "UPDATE users SET session_id = NULL, session_seq = 0, session_nonce = NULL, last_hb_at = NULL WHERE id = ? AND session_id = ?"
-  )
-    .bind(user.id, String(body.session || ""))
-    .run();
+  const sid = String(body.session || "");
+  await env.DB.batch([
+    fileSession(env, user.id, Date.now(), sid),
+    env.DB.prepare(
+      "UPDATE users SET session_id = NULL, session_seq = 0, session_nonce = NULL, last_hb_at = NULL, session_seconds = 0 " +
+        "WHERE id = ? AND session_id = ?"
+    ).bind(user.id, sid),
+  ]);
   return json({ ok: true });
 }
 
@@ -271,10 +288,11 @@ async function heartbeat(user, body, env) {
   // Only applies if nobody else used this seq/nonce in the meantime.
   const upd = await env.DB.prepare(
     "UPDATE users SET session_seq = ?, session_nonce = ?, last_hb_at = ?, xp = xp + ?, seconds = seconds + ?, " +
-      "streak_cur = ?, streak_best = ?, streak_day = ? " +
+      "streak_cur = ?, streak_best = ?, streak_day = ?, " +
+      "session_seconds = session_seconds + ?, session_best = MAX(session_best, session_seconds + ?) " +
       "WHERE id = ? AND session_id = ? AND session_seq = ? AND session_nonce = ?"
   )
-    .bind(body.seq, nonce, now, gainedXp, gainedSeconds, streakCur, streakBest, streakLast, user.id, user.session_id, user.session_seq, user.session_nonce)
+    .bind(body.seq, nonce, now, gainedXp, gainedSeconds, streakCur, streakBest, streakLast, gainedSeconds, gainedSeconds, user.id, user.session_id, user.session_seq, user.session_nonce)
     .run();
   if (upd.meta.changes !== 1) return fail(409, "out_of_sync", "Heartbeat out of order or repeated.");
   if (gainedSeconds > 0 || gainedXp > 0) {
@@ -302,6 +320,8 @@ async function heartbeat(user, body, env) {
   user.streak_cur = streakCur;
   user.streak_best = streakBest;
   user.streak_day = streakLast;
+  user.session_seconds = (user.session_seconds || 0) + gainedSeconds;
+  user.session_best = Math.max(user.session_best || 0, user.session_seconds);
   return json(
     Object.assign(profileOf(user, days, today, env), {
       seq: body.seq,
@@ -320,6 +340,8 @@ async function heartbeat(user, body, env) {
 // "time" (all time), "time7d" (rolling last 7 days) and "time24h" (rolling
 // last 24 hours). The rolling ones use per-hour totals, so the window moves
 // an hour at a time: the current hour plus the 167 (or 23) hours before it.
+// Sessions: "sessionBest" (longest session ever) and "sessionWeek" (longest
+// session that ended, or is still running, in the last 7 days), by counted time.
 // Streaks: "streak" (current streak, only while it's alive: the last
 // qualifying day is today or yesterday) and "streakBest" (longest ever).
 // Hidden users and users with nothing in the window are left out. Rows show
@@ -334,7 +356,13 @@ const BOARDS = {
   time24h: { hours: 24 },
   streak: { col: "streak_cur", live: true },
   streakBest: { col: "streak_best" },
+  sessionBest: { col: "session_best" },
+  sessionWeek: { sessionMs: 7 * 86400 * 1000 },
 };
+// Each user's sessions in the window: filed ones, plus the one still running.
+const WEEK_SESSIONS =
+  "SELECT user_id, seconds FROM sessions WHERE ended_at > ? " +
+  "UNION ALL SELECT id, session_seconds FROM users WHERE session_seconds > 0 AND last_hb_at > ?";
 const yesterdayKey = () => GB.prevDayKey(GB.dayKey(Date.now()));
 // Extra condition (and its value) for boards that only list live streaks.
 const liveCond = (b) => (b.live ? { sql: " AND streak_day >= ?", args: [yesterdayKey()] } : { sql: "", args: [] });
@@ -347,7 +375,10 @@ let lastPrune = 0;
 async function pruneHours(env, now) {
   if (now - lastPrune < 10 * 60 * 1000) return;
   lastPrune = now;
-  await env.DB.prepare("DELETE FROM hours WHERE hour <= ?").bind(hourOf(now) - 7 * 24).run();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM hours WHERE hour <= ?").bind(hourOf(now) - 7 * 24),
+    env.DB.prepare("DELETE FROM sessions WHERE ended_at <= ?").bind(now - 7 * 86400 * 1000),
+  ]);
 }
 
 const toRows = (results) => {
@@ -360,6 +391,8 @@ const toRows = (results) => {
     seconds: r.seconds,
     streak: liveStreak(r, today),
     bestStreak: r.streak_best || 0,
+    bestSession: r.session_best || 0,
+    ...(r.week_session != null ? { weekSession: r.week_session } : {}),
   }));
 };
 
@@ -371,14 +404,23 @@ async function boardRows(name, env) {
   let results;
   if (board.col) {
     ({ results } = await env.DB.prepare(
-      `SELECT display_name, xp, seconds, streak_cur, streak_best, streak_day FROM users ` +
+      `SELECT display_name, xp, seconds, streak_cur, streak_best, streak_day, session_best FROM users ` +
         `WHERE hidden = 0 AND ${board.col} > 0${liveCond(board).sql} ORDER BY ${board.col} DESC, created_at ASC LIMIT ?`
     )
       .bind(...liveCond(board).args, BOARD_SIZE)
       .all());
+  } else if (board.sessionMs) {
+    const from = Date.now() - board.sessionMs;
+    ({ results } = await env.DB.prepare(
+      "SELECT u.display_name, u.xp, u.seconds, u.streak_cur, u.streak_best, u.streak_day, u.session_best, " +
+        `MAX(s.seconds) AS week_session FROM (${WEEK_SESSIONS}) s JOIN users u ON u.id = s.user_id ` +
+        "WHERE u.hidden = 0 GROUP BY s.user_id ORDER BY week_session DESC, u.created_at ASC LIMIT ?"
+    )
+      .bind(from, from, BOARD_SIZE)
+      .all());
   } else {
     ({ results } = await env.DB.prepare(
-      "SELECT u.display_name, u.xp, u.streak_cur, u.streak_best, u.streak_day, SUM(h.seconds) AS seconds FROM hours h JOIN users u ON u.id = h.user_id " +
+      "SELECT u.display_name, u.xp, u.streak_cur, u.streak_best, u.streak_day, u.session_best, SUM(h.seconds) AS seconds FROM hours h JOIN users u ON u.id = h.user_id " +
         "WHERE h.hour > ? AND u.hidden = 0 GROUP BY h.user_id HAVING SUM(h.seconds) > 0 " +
         "ORDER BY seconds DESC, u.created_at ASC LIMIT ?"
     )
@@ -395,7 +437,13 @@ async function boardRows(name, env) {
 async function ranksFor(user, env) {
   const out = { hidden: !!user.hidden };
   const today = GB.dayKey(Date.now());
-  const base = { xp: user.xp, level: GB.levelForXp(user.xp), streak: liveStreak(user, today), bestStreak: user.streak_best || 0 };
+  const base = {
+    xp: user.xp,
+    level: GB.levelForXp(user.xp),
+    streak: liveStreak(user, today),
+    bestStreak: user.streak_best || 0,
+    bestSession: user.session_best || 0,
+  };
   for (const [name, b] of Object.entries(BOARDS)) {
     let mine, of, rank = 0;
     if (b.col) {
@@ -413,6 +461,22 @@ async function ranksFor(user, env) {
         rank = ahead.n + 1;
       }
       out[name] = Object.assign({ rank, of }, base, { seconds: user.seconds || 0 });
+    } else if (b.sessionMs) {
+      const from = Date.now() - b.sessionMs;
+      const best =
+        `SELECT s.user_id, MAX(s.seconds) AS m, u.created_at AS c FROM (${WEEK_SESSIONS}) s JOIN users u ON u.id = s.user_id ` +
+        "WHERE u.hidden = 0 GROUP BY s.user_id";
+      mine = (await env.DB.prepare(`SELECT COALESCE(MAX(seconds), 0) AS m FROM (${WEEK_SESSIONS}) WHERE user_id = ?`)
+        .bind(from, from, user.id)
+        .first()).m;
+      of = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM (${best})`).bind(from, from).first()).n;
+      if (!user.hidden && mine > 0) {
+        const ahead = await env.DB.prepare(`SELECT COUNT(*) AS n FROM (${best}) WHERE m > ? OR (m = ? AND c < ?)`)
+          .bind(from, from, mine, mine, user.created_at)
+          .first();
+        rank = ahead.n + 1;
+      }
+      out[name] = Object.assign({ rank, of }, base, { seconds: user.seconds || 0, weekSession: mine });
     } else {
       const from = hourOf(Date.now()) - b.hours;
       mine = (await env.DB.prepare("SELECT COALESCE(SUM(seconds), 0) AS s FROM hours WHERE user_id = ? AND hour > ?")
@@ -449,7 +513,7 @@ async function leaderboards(user, env) {
 // Older extension copies: one board per call, and ranks separately.
 async function leaderboardOne(url, env) {
   const name = url.searchParams.get("board") || "level";
-  if (!BOARDS[name]) return fail(400, "bad_board", "Board must be level, time, time7d, time24h, streak or streakBest.");
+  if (!BOARDS[name]) return fail(400, "bad_board", "Unknown board.");
   const b = await boardRows(name, env);
   return json({ board: name, updatedAt: b.at, rows: b.rows }, 200, { "cache-control": "public, max-age=60" });
 }
@@ -466,6 +530,7 @@ async function deleteMe(user, env) {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM days WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM hours WHERE user_id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
     env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
   ]);
   return json({ deleted: true });

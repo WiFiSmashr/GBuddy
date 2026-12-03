@@ -28,10 +28,12 @@
    Ads, hover previews and pages that aren't adult content earn nothing.
 3. **Level up.** XP raises your level. Watching at least 5 minutes a day, several days in a row,
    builds a streak that multiplies your XP. A session ends by itself after 15 minutes with nothing counted, and you get
-   a short summary of it.
+   a short summary of it, titled by its length: 💨 Speedrun (under 5 min), 🏃 Solid effort (up to
+   30 min), 🏋️ Endurance mode (up to 1 h), 🏅 Marathon (up to 3 h), 🐉 Dragoon (up to 6 h) and
+   👑 Goon God (over 6 h).
 4. **Climb the leaderboards.** The **🏆 Leaderboards** tab shows the top 10 by **Level**, by
-   **Time watched** (all time, the last 7 days and the last 24 hours) and by **Streak** (current
-   and longest ever), plus your own rank. You pick a display name when you set up Goon Buddy, or
+   **Time watched** (all time, the last 7 days and the last 24 hours), by **Streak** (current and
+   longest ever) and by longest **Session** (all time and the last 7 days), plus your own rank. You pick a display name when you set up Goon Buddy, or
    stay **Anonymous**; you can change it any time in Settings. You can also hide yourself from the
    boards entirely.
 

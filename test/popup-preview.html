@@ -47,9 +47,10 @@
           const names = ["NightOwl", "Anonymous", "TestUser", "Sir Clicksalot", "Anonymous", "quiet_one", "Marathoner", "Anonymous"];
           const rows = names.map((name, i) => ({ rank: i + 1, name, xp: 90000 / (i + 1), level: Math.floor(Math.sqrt(90000 / (i + 1) / 50)) + 1,
             seconds: (m.board === "time" ? 400000 : 250000) / (i + 1.3),
-            streak: Math.max(1, 40 - i * 5), bestStreak: Math.max(2, 120 - i * 13) }));
+            streak: Math.max(1, 40 - i * 5), bestStreak: Math.max(2, 120 - i * 13),
+            bestSession: [30000, 15000, 9000, 4000, 2400, 1200, 400, 200][i], weekSession: [12000, 7000, 5000, 3000, 1500, 900, 250, 100][i] }));
           if (location.hash === "#hidden") return { board: m.board, rows, updatedAt: now, me: { hidden: true, rank: 0, of: 812 } };
-          return { board: m.board, rows, updatedAt: now, me: { hidden: false, rank: 3, of: 812, xp: rows[2].xp, level: rows[2].level, seconds: rows[2].seconds, streak: rows[2].streak, bestStreak: rows[2].bestStreak } };
+          return { board: m.board, rows, updatedAt: now, me: { hidden: false, rank: 3, of: 812, xp: rows[2].xp, level: rows[2].level, seconds: rows[2].seconds, streak: rows[2].streak, bestStreak: rows[2].bestStreak, bestSession: rows[2].bestSession, weekSession: rows[2].weekSession } };
         }
         if (m.type === "confirmAge") { fake.profile.ageConfirmed = true; fake.profile.namePrompt = true; }
         if (m.type === "dismissNamePrompt") fake.profile.namePrompt = false;

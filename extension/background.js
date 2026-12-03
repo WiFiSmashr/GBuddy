@@ -1107,7 +1107,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case "leaderboard": {
         // One board (top 10) plus your own place on it.
         await load();
-        const board = ["level", "time", "time7d", "time24h", "streak", "streakBest"].includes(msg.board) ? msg.board : "level";
+        const board = ["level", "time", "time7d", "time24h", "streak", "streakBest", "sessionBest", "sessionWeek"].includes(msg.board) ? msg.board : "level";
         const lb = await leaderboardData(msg.fresh);
         if (lb.error) return { error: lb.error };
         const me = lb.data.me;

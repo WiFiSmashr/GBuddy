@@ -738,16 +738,20 @@
 
   // ---------- Session summary ----------
 
+  // Session title by counted time. Speedrun is under 5 min; every other
+  // tier includes its upper limit (exactly 30 min is still a Solid effort).
   const TIERS = [
-    { maxMin: 15, label: "💨 Speedrun" },
-    { maxMin: 60, label: "🏃 Solid effort" },
-    { maxMin: 120, label: "🏋️ Endurance mode" },
-    { maxMin: Infinity, label: "🧗 Marathon" },
+    { upToMin: 5, under: true, label: "💨 Speedrun" },
+    { upToMin: 30, label: "🏃 Solid effort" },
+    { upToMin: 60, label: "🏋️ Endurance mode" },
+    { upToMin: 180, label: "🏅 Marathon" },
+    { upToMin: 360, label: "🐉 Dragoon" },
+    { upToMin: Infinity, label: "👑 Goon God" },
   ];
 
   function tierFor(seconds) {
     const min = seconds / 60;
-    return TIERS.find((t) => min < t.maxMin).label;
+    return TIERS.find((t) => (t.under ? min < t.upToMin : min <= t.upToMin)).label;
   }
 
   function formatDuration(seconds) {

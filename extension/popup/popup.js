@@ -485,10 +485,14 @@ let tab = localStorage.getItem("gbTab") === "board" ? "board" : "goon";
 // ("streak" = current streak, "streakBest" = longest streak ever).
 const RANGES = { time: "all time", time7d: "last 7 days", time24h: "last 24 hours" };
 const STREAKS = { streak: "current streaks", streakBest: "longest streaks ever" };
-let kind = ["time", "streak"].includes(localStorage.getItem("gbBoard")) ? localStorage.getItem("gbBoard") : "level";
+// Longest single session, by counted time: ever, or in the last 7 days.
+const SESSIONS = { sessionBest: "longest sessions ever", sessionWeek: "longest sessions, last 7 days" };
+let kind = ["time", "streak", "session"].includes(localStorage.getItem("gbBoard")) ? localStorage.getItem("gbBoard") : "level";
 let range = RANGES[localStorage.getItem("gbRange")] ? localStorage.getItem("gbRange") : "time";
 let streakRange = STREAKS[localStorage.getItem("gbStreak")] ? localStorage.getItem("gbStreak") : "streak";
-const boardFor = () => (kind === "time" ? range : kind === "streak" ? streakRange : "level");
+let sessionRange = SESSIONS[localStorage.getItem("gbSession")] ? localStorage.getItem("gbSession") : "sessionBest";
+const boardFor = () =>
+  kind === "time" ? range : kind === "streak" ? streakRange : kind === "session" ? sessionRange : "level";
 let board = boardFor();
 const boardData = {}; // board -> { at, res }
 const boardLoading = {}; // board -> a request is out
@@ -511,6 +515,8 @@ async function loadBoard(quiet) {
   for (const b of document.querySelectorAll("#streakSeg button")) b.classList.toggle("on", b.dataset.streak === streakRange);
   $("rangeSeg").hidden = kind !== "time";
   $("streakSeg").hidden = kind !== "streak";
+  for (const b of document.querySelectorAll("#sessionSeg button")) b.classList.toggle("on", b.dataset.session === sessionRange);
+  $("sessionSeg").hidden = kind !== "session";
   const have = boardData[board];
   if (quiet && have && Date.now() - have.at < 60000) return;
   if (have) renderBoard(have.res);
@@ -542,20 +548,29 @@ function renderBoard(res) {
   const me = res.me;
   const isTime = !!RANGES[res.board];
   const isStreak = !!STREAKS[res.board];
-  const when = RANGES[res.board] || STREAKS[res.board] || "all time";
+  const isSession = !!SESSIONS[res.board];
+  const when = RANGES[res.board] || STREAKS[res.board] || SESSIONS[res.board] || "all time";
+  const sessionOf = (r) => (res.board === "sessionWeek" ? r.weekSession : r.bestSession) || 0;
   const days = (n) => n + (n === 1 ? " day" : " days");
   const value = (r) =>
     isTime ? GB.formatShortDuration(r.seconds)
     : res.board === "streak" ? "🔥 " + days(r.streak || 0)
     : res.board === "streakBest" ? "🔥 " + days(r.bestStreak || 0)
+    : isSession ? GB.formatShortDuration(sessionOf(r))
     : "Lv " + r.level;
-  const detail = (r) => (isTime || isStreak ? "Lv " + r.level : fmtXp(r.xp) + " XP");
+  // Session rows show the session's title (💨 Speedrun ... 👑 Goon God) under the time.
+  const detail = (r) =>
+    isSession ? GB.tierFor(sessionOf(r)) : isTime || isStreak ? "Lv " + r.level : fmtXp(r.xp) + " XP";
 
   const meBox = $("boardMe");
   if (!me) meBox.textContent = "Connecting to the server…";
   else if (me.hidden) meBox.textContent = "🙈 You're hidden from the leaderboards (Settings → Account).";
   else if (!me.rank) {
-    meBox.textContent = isStreak
+    meBox.textContent = isSession
+      ? res.board === "sessionWeek"
+        ? "No sessions in the last 7 days yet."
+        : "Finish a session to get on this board."
+      : isStreak
       ? res.board === "streak"
         ? "Watch 5 minutes today to start a streak."
         : "Watch 5 minutes in a day to get on this board."
@@ -569,7 +584,7 @@ function renderBoard(res) {
     meBox.replaceChildren();
     const b = document.createElement("b");
     b.textContent = "#" + me.rank.toLocaleString("en-US");
-    meBox.append("Your rank: ", b, " of " + me.of.toLocaleString("en-US") + " · " + value(me));
+    meBox.append("Your rank: ", b, " of " + me.of.toLocaleString("en-US") + " · " + value(me) + (isSession ? " " + GB.tierFor(sessionOf(me)) : ""));
   }
 
   if (!res.rows.length) {
@@ -580,6 +595,8 @@ function renderBoard(res) {
         ? "Nobody has watched anything in the " + when + "."
         : res.board === "streak"
         ? "Nobody has a streak going right now."
+        : res.board === "sessionWeek"
+        ? "No sessions in the last 7 days."
         : "Nobody on this board yet.";
     list.replaceChildren(li);
   } else {
@@ -614,6 +631,13 @@ for (const b of document.querySelectorAll("#boardSeg button")) {
   b.onclick = () => {
     kind = b.dataset.board;
     localStorage.setItem("gbBoard", kind);
+    loadBoard();
+  };
+}
+for (const b of document.querySelectorAll("#sessionSeg button")) {
+  b.onclick = () => {
+    sessionRange = b.dataset.session;
+    localStorage.setItem("gbSession", sessionRange);
     loadBoard();
   };
 }
