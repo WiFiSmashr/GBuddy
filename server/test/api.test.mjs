@@ -252,8 +252,9 @@ test("leaderboards: level (by XP) and time watched, hidden users left out", asyn
 
   // The combined call the extension uses: both boards, plus your ranks when signed in.
   const both = (await call("GET", "/v1/leaderboards", { auth: scr })).data;
-  assert.deepEqual(both.boards.level, await board("level"));
-  assert.deepEqual(both.boards.time, await board("time"));
+  const noMedal = (rows) => rows.map(({ medal, ...r }) => r); // medals are only on the combined call
+  assert.deepEqual(noMedal(both.boards.level), await board("level"));
+  assert.deepEqual(noMedal(both.boards.time), await board("time"));
   assert.equal(both.me.time.rank, at(both.boards.time, "Scr " + tag) + 1);
   const anon = (await call("GET", "/v1/leaderboards")).data;
   assert.equal(anon.me, undefined, "no ranks without signing in");
@@ -396,4 +397,66 @@ test("sessions: longest ever and longest in the last 7 days", async () => {
     assert.equal(hid.me[b].rank, 0, b);
   }
   await call("POST", "/v1/delete", { auth: u });
+});
+
+test("medals: rows colored by rank on each board; your own medal is your best placing", async () => {
+  const tag = Math.random().toString(36).slice(2, 7);
+  const mk = async (name) => {
+    const u = (await call("POST", "/v1/register", { ip: randomIp() })).data;
+    assert.equal((await call("POST", "/v1/name", { auth: u, body: { name } })).status, 200);
+    return u;
+  };
+  const a = await mk("Gold " + tag);
+  const b = await mk("Two " + tag);
+  const c = await mk("Old " + tag);
+  const today = new Date().toISOString().slice(0, 10);
+  // a: 1st on Level. b: 2nd on Level, but 1st on Current streak, so b's medal is gold too.
+  // c: 1st on Longest streak ever only, which gives no medal.
+  sql(`UPDATE users SET xp = 900000000 WHERE id = '${a.id}'`);
+  sql(`UPDATE users SET xp = 800000000, streak_best = 99998, streak_cur = 99998, streak_day = '${today}' WHERE id = '${b.id}'`);
+  sql(`UPDATE users SET streak_best = 99999, streak_cur = 99999, streak_day = '2000-01-01' WHERE id = '${c.id}'`);
+
+  const lb = (await call("GET", "/v1/leaderboards", { auth: b })).data;
+  const row = (board, name) => lb.boards[board].find((r) => r.name === name);
+  assert.equal(row("level", "Gold " + tag).medal, 1);
+  assert.equal(row("level", "Two " + tag).rank, 2);
+  assert.equal(row("level", "Two " + tag).medal, 2, "a row's color is its rank on that board");
+  assert.equal(row("streak", "Two " + tag).medal, 1);
+  assert.equal(row("streakBest", "Old " + tag).rank, 1);
+  assert.equal(row("streakBest", "Old " + tag).medal, 1, "every board colors its top 3");
+  for (const rows of Object.values(lb.boards)) for (const r of rows) assert.equal(r.medal, r.rank <= 3 && !r.dev ? r.rank : undefined);
+  assert.equal(lb.me.medal, 1, "your own medal: best placing (1st on Current streak)");
+  const oldMe = (await call("GET", "/v1/leaderboards", { auth: c })).data.me;
+  assert.equal(oldMe.medal, 0, "1st on Longest streak ever only: no color on your own name");
+  for (const rows of Object.values(lb.boards)) for (const r of rows) assert.equal(r.id, undefined, "no IDs in rows");
+  const third = lb.boards.level[2];
+  assert.ok(third.medal >= 1 && third.medal <= 3);
+
+  // Hidden: off the boards, so no medal, and a's medal stays.
+  await call("POST", "/v1/hidden", { auth: b, body: { hidden: true } });
+  const hid = (await call("GET", "/v1/leaderboards", { auth: b })).data;
+  assert.equal(hid.me.medal, 0);
+  assert.equal(hid.boards.level.find((r) => r.name === "Gold " + tag).medal, 1);
+  await call("POST", "/v1/delete", { auth: a });
+  await call("POST", "/v1/delete", { auth: b });
+  await call("POST", "/v1/delete", { auth: c });
+});
+
+test("developers (DEV_IDS) get a purple tag that takes the place of a medal", async () => {
+  // The test server lists 1000000001 as a developer. Make that account directly.
+  const { createHash } = await import("node:crypto");
+  const dev = { id: "1000000001", secret: "dev-test-secret-" + Math.random().toString(36).slice(2) };
+  const hash = createHash("sha256").update(dev.secret).digest("hex");
+  sql(`DELETE FROM users WHERE id = '${dev.id}'`);
+  sql(`INSERT INTO users (id, secret_hash, created_at, xp, display_name) VALUES ('${dev.id}', '${hash}', 0, 990000000, 'Dev Tester')`);
+  const lb = (await call("GET", "/v1/leaderboards", { auth: dev })).data;
+  const row = lb.boards.level.find((r) => r.name === "Dev Tester");
+  assert.equal(row.rank, 1);
+  assert.equal(row.dev, true);
+  assert.equal(row.medal, undefined, "the dev tag replaces the gold medal");
+  assert.equal(lb.me.dev, true);
+  const other = (await call("POST", "/v1/register", { ip: randomIp() })).data;
+  assert.equal((await call("GET", "/v1/leaderboards", { auth: other })).data.me.dev, false);
+  await call("POST", "/v1/delete", { auth: dev });
+  await call("POST", "/v1/delete", { auth: other });
 });

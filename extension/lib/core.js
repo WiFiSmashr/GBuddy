@@ -21,6 +21,29 @@
     return 50 * Math.pow(Math.max(1, level) - 1, 2);
   }
 
+  // Level titles: one per level from 1 to 50, a fantasy quest. The emoji
+  // changes every 5 levels. Past level 50 everyone keeps the last title.
+  const LEVEL_TIERS = [
+    ["🐣", "Goonling", "Goon Peasant", "Village Goon", "Goon Farmhand", "Goon Stablehand"],
+    ["🛡️", "Goon Squire", "Goonie Adventurer", "Wandering Goon", "Goon Mercenary", "Knight of the Round Goon"],
+    ["🏹", "Goon Ranger", "Goonslinger", "Goon Rogue", "Bard of the Lagoon", "Goon Paladin"],
+    ["🧙", "Goon Apprentice", "Goonchanter", "Goonlock", "Goon Necromancer", "Goondalf the Grey"],
+    ["🏰", "Goon Baron", "Viscount Goonington", "Earl of Goonshire", "Duke of the Lagoon", "Goon Regent"],
+    ["🗡️", "Goonslayer", "Goonblade", "Champion of Goonhold", "Goon Warlord", "Legendary Goon"],
+    ["🐉", "Dragoon Rider", "Griffin Goon", "Goonicorn", "Goon Hydra", "Goonzilla"],
+    ["🔮", "Archgoon", "Goon Oracle", "High Goonmancer", "Goondalf the White", "Keeper of the Goon Tome"],
+    ["☄️", "Moon Goon", "Goon Titan", "Star-forged Goon", "Goon Colossus", "Eternal Goon"],
+    ["🌌", "Goonlord", "The Goonfather", "Goon Overlord", "Goon Ascended", "Goon Almighty"],
+  ];
+  const MAX_TITLED_LEVEL = LEVEL_TIERS.length * 5; // 50
+
+  // { emoji, title } for a level; "🐣 Goonling" style text is emoji + " " + title.
+  function levelTitle(level) {
+    const lv = Math.min(MAX_TITLED_LEVEL, Math.max(1, Math.floor(level) || 1));
+    const tier = LEVEL_TIERS[Math.floor((lv - 1) / 5)];
+    return { emoji: tier[0], title: tier[1 + ((lv - 1) % 5)] };
+  }
+
   function levelProgress(xp) {
     const level = levelForXp(xp);
     const floor = xpForLevel(level);
@@ -955,6 +978,8 @@
     canonicalPageUrl,
     topTerms,
     tierFor,
+    levelTitle,
+    MAX_TITLED_LEVEL,
     formatDuration,
     formatShortDuration,
     buildSummary,

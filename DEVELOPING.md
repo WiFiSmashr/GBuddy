@@ -269,6 +269,18 @@ hourly time and session lengths for the last 7 days (for the rolling boards; old
 The popup has two tabs: **Goon** (everything above) and **🏆 Leaderboards**:
 
 - **⭐ Level:** all time, ranked by XP (which decides the level). Rows show level and XP.
+- **Medals:** in the combined `/v1/leaderboards` call, rows ranked 1 to 3 on any board get `medal`
+  1, 2 or 3 for their rank on that board. `me.medal` (your name on the Goon tab) is your best
+  top-3 placing on `level`, `time`, `streak` (current streak, not longest ever) or
+  `sessionBest`. The popup turns that into an animated gold, silver or bronze name (`.medal-1` to `.medal-3` in
+  `popup.css`; the animation stops for people who turn on reduced motion). The server finds the
+  top 3 from IDs it keeps beside each board's rows; IDs are never sent.
+- **Developer tag:** IDs listed in the `DEV_IDS` setting in `server/wrangler.jsonc`
+  (comma-separated) get `dev: true` on their rows and in `me`, and the popup shows a purple
+  animated name (`.dev-tag`) in place of any medal color. An ID alone gives no access to an
+  account. To add or remove a developer, edit `DEV_IDS` and deploy.
+- **Level titles:** `levelTitle(level)` in `core.js` (50 titles, emoji per 5 levels; the README
+  lists them all). Shown on the Goon tab and on Level board rows.
 - **⏳ Session:** the longest single session, by counted time, with its title (💨 Speedrun ...
   👑 Goon God, from `tierFor` in `core.js`). Two boards: **All time** and **7 days** (sessions that
   ended, or are still running, in the last 7 days). The running session's length and the longest

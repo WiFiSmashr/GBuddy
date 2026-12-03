@@ -26,19 +26,58 @@
 2. **Watch or browse.** On a supported adult site, a playing video earns XP at the full rate.
    Actively browsing (scrolling, clicking through galleries, reading comics) earns half the rate.
    Ads, hover previews and pages that aren't adult content earn nothing.
-3. **Level up.** XP raises your level. Watching at least 5 minutes a day, several days in a row,
+3. **Level up.** XP raises your level, and each level has its own [title](#level-titles). Watching at least 5 minutes a day, several days in a row,
    builds a streak that multiplies your XP. A session ends by itself after 15 minutes with nothing counted, and you get
    a short summary of it, titled by its length: 💨 Speedrun (under 5 min), 🏃 Solid effort (up to
    30 min), 🏋️ Endurance mode (up to 1 h), 🏅 Marathon (up to 3 h), 🐉 Dragoon (up to 6 h) and
    👑 Goon God (over 6 h).
 4. **Climb the leaderboards.** The **🏆 Leaderboards** tab shows the top 10 by **Level**, by
    **Time watched** (all time, the last 7 days and the last 24 hours), by **Streak** (current and
-   longest ever) and by longest **Session** (all time and the last 7 days), plus your own rank. You pick a display name when you set up Goon Buddy, or
+   longest ever) and by longest **Session** (all time and the last 7 days), plus your own rank. The top 3 get
+   [animated medal names](#leaderboard-medals). You pick a display name when you set up Goon Buddy, or
    stay **Anonymous**; you can change it any time in Settings. You can also hide yourself from the
    boards entirely.
 
    <img width="338" height="316" alt="image" src="https://github.com/user-attachments/assets/5c9ad5e7-f84d-408f-96eb-3d264f11a9b2" />
 
+
+## Ranks
+
+### Level titles
+
+Every level from 1 to 50 has its own title, shown under your name on the Goon tab and on the Level
+leaderboard. The emoji changes every 5 levels. Past level 50 you keep **🌌 Goon Almighty**.
+
+<details>
+<summary><b>All 50 titles</b></summary>
+
+| | Levels | Theme | Titles |
+| --- | --- | --- | --- |
+| 🐣 | 1–5 | Humble beginnings | 1. Goonling<br>2. Goon Peasant<br>3. Village Goon<br>4. Goon Farmhand<br>5. Goon Stablehand |
+| 🛡️ | 6–10 | Adventurer | 6. Goon Squire<br>7. Goonie Adventurer<br>8. Wandering Goon<br>9. Goon Mercenary<br>10. Knight of the Round Goon |
+| 🏹 | 11–15 | Heroes | 11. Goon Ranger<br>12. Goonslinger<br>13. Goon Rogue<br>14. Bard of the Lagoon<br>15. Goon Paladin |
+| 🧙 | 16–20 | Magic | 16. Goon Apprentice<br>17. Goonchanter<br>18. Goonlock<br>19. Goon Necromancer<br>20. Goondalf the Grey |
+| 🏰 | 21–25 | Nobility | 21. Goon Baron<br>22. Viscount Goonington<br>23. Earl of Goonshire<br>24. Duke of the Lagoon<br>25. Goon Regent |
+| 🗡️ | 26–30 | Legends | 26. Goonslayer<br>27. Goonblade<br>28. Champion of Goonhold<br>29. Goon Warlord<br>30. Legendary Goon |
+| 🐉 | 31–35 | Mythic beasts | 31. Dragoon Rider<br>32. Griffin Goon<br>33. Goonicorn<br>34. Goon Hydra<br>35. Goonzilla |
+| 🔮 | 36–40 | Archmages | 36. Archgoon<br>37. Goon Oracle<br>38. High Goonmancer<br>39. Goondalf the White<br>40. Keeper of the Goon Tome |
+| ☄️ | 41–45 | Cosmic | 41. Moon Goon<br>42. Goon Titan<br>43. Star-forged Goon<br>44. Goon Colossus<br>45. Eternal Goon |
+| 🌌 | 46–50 | Ascended | 46. Goonlord<br>47. The Goonfather<br>48. Goon Overlord<br>49. Goon Ascended<br>50. Goon Almighty |
+
+</details>
+
+### Leaderboard medals
+
+The top 3 on every leaderboard get an animated name color for their place on that board:
+**🥇 gold** for 1st, **🥈 silver** for 2nd and **🥉 bronze** for 3rd. From 4th place down, names
+have no color.
+
+Your own name on the Goon tab shows your best color from **Level**, **Time watched** (all time),
+**Current streak** or **Longest session** (all time). Hiding yourself from the leaderboards also
+hides your color.
+
+The Goon Buddy developers always have a **💜 purple** name, everywhere, in place of any medal
+color.
 
 **Privacy:** what you watch never leaves your browser. The Goon Buddy server only receives counts
 of seconds watched, never site names, page addresses or titles. You get a random ID instead of an

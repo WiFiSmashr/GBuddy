@@ -1116,6 +1116,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           rows: lb.data.boards[board] || [],
           updatedAt: lb.data.updatedAt,
           me: me && me[board] ? Object.assign({ hidden: me.hidden }, me[board]) : me ? { hidden: me.hidden, rank: 0, of: 0 } : null,
+          medal: (me && me.medal) || 0, // your best top-3 placing on a medal board (0 = none)
+          dev: !!(me && me.dev), // a GBuddy developer: purple name tag
         };
       }
       case "setHidden": {

@@ -31,6 +31,9 @@ function render(v) {
 
   const p = v.progress;
   $("displayName").textContent = v.profile.displayName || "Anonymous";
+  $("displayName").className = "name" + nameClass(myMedal, myDev);
+  const lt = GB.levelTitle(p.level);
+  $("levelTitle").textContent = lt.emoji + " " + lt.title;
   $("level").textContent = p.level;
   $("barFill").style.width = Math.min(100, p.fraction * 100).toFixed(1) + "%";
   $("xpText").textContent = fmtXp(v.profile.xp) + " XP";
@@ -178,6 +181,23 @@ function renderGoal(seconds) {
   $("goalNext").textContent = done
     ? "next goal " + next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
     : mins(goal - seconds) + " to go";
+}
+
+// Top 3 on Level, Time watched (all time), Current streak or Longest session (all time): your name gets an animated gold, silver or
+// bronze color everywhere (your best placing only). Comes with the leaderboards.
+// GBuddy developers get a purple name tag instead, which takes the place of any medal color.
+let myMedal = 0;
+let myDev = false;
+let medalCheckedAt = 0;
+const nameClass = (m, dev) => (dev ? " dev-tag" : m >= 1 && m <= 3 ? " medal-" + m : "");
+async function refreshMedal() {
+  medalCheckedAt = Date.now();
+  const res = await send({ type: "leaderboard", board: "level" }); // cached by the background for a minute
+  if (res && !res.error) {
+    myMedal = res.medal || 0;
+    myDev = !!res.dev;
+  }
+  if (view && !view.error && view.profile.ageConfirmed) $("displayName").className = "name" + nameClass(myMedal, myDev);
 }
 
 function setMsg(id, text, ok) {
@@ -546,6 +566,8 @@ function renderBoard(res) {
     return;
   }
   const me = res.me;
+  if (typeof res.medal === "number") myMedal = res.medal;
+  if (typeof res.dev === "boolean") myDev = res.dev;
   const isTime = !!RANGES[res.board];
   const isStreak = !!STREAKS[res.board];
   const isSession = !!SESSIONS[res.board];
@@ -609,8 +631,18 @@ function renderBoard(res) {
         rank.textContent = MEDALS[r.rank - 1] || r.rank;
         const who = document.createElement("span");
         who.className = "who";
-        who.textContent = r.name;
-        who.title = r.name;
+        const nm = document.createElement("span");
+        nm.className = "nm" + nameClass(r.medal, r.dev);
+        nm.textContent = r.name;
+        who.title = r.dev ? r.name + " · GBuddy developer" : r.name;
+        who.append(nm);
+        if (res.board === "level") {
+          // Level board: the level's title under the name.
+          const lt = GB.levelTitle(r.level);
+          const t = document.createElement("small");
+          t.textContent = lt.emoji + " " + lt.title;
+          who.append(t);
+        }
         const val = document.createElement("span");
         val.className = "val";
         const small = document.createElement("small");
@@ -658,7 +690,9 @@ for (const b of document.querySelectorAll("#rangeSeg button")) {
 
 showTab(tab);
 act({ type: "getState" });
+refreshMedal();
 setInterval(() => {
   act({ type: "getState" });
+  if (Date.now() - medalCheckedAt > 60000) refreshMedal();
   if (tab === "board") loadBoard(true); // re-fetches once a minute
 }, 1000);

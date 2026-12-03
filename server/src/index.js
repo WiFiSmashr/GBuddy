@@ -404,7 +404,7 @@ async function boardRows(name, env) {
   let results;
   if (board.col) {
     ({ results } = await env.DB.prepare(
-      `SELECT display_name, xp, seconds, streak_cur, streak_best, streak_day, session_best FROM users ` +
+      `SELECT id, display_name, xp, seconds, streak_cur, streak_best, streak_day, session_best FROM users ` +
         `WHERE hidden = 0 AND ${board.col} > 0${liveCond(board).sql} ORDER BY ${board.col} DESC, created_at ASC LIMIT ?`
     )
       .bind(...liveCond(board).args, BOARD_SIZE)
@@ -412,7 +412,7 @@ async function boardRows(name, env) {
   } else if (board.sessionMs) {
     const from = Date.now() - board.sessionMs;
     ({ results } = await env.DB.prepare(
-      "SELECT u.display_name, u.xp, u.seconds, u.streak_cur, u.streak_best, u.streak_day, u.session_best, " +
+      "SELECT u.id, u.display_name, u.xp, u.seconds, u.streak_cur, u.streak_best, u.streak_day, u.session_best, " +
         `MAX(s.seconds) AS week_session FROM (${WEEK_SESSIONS}) s JOIN users u ON u.id = s.user_id ` +
         "WHERE u.hidden = 0 GROUP BY s.user_id ORDER BY week_session DESC, u.created_at ASC LIMIT ?"
     )
@@ -420,14 +420,15 @@ async function boardRows(name, env) {
       .all());
   } else {
     ({ results } = await env.DB.prepare(
-      "SELECT u.display_name, u.xp, u.streak_cur, u.streak_best, u.streak_day, u.session_best, SUM(h.seconds) AS seconds FROM hours h JOIN users u ON u.id = h.user_id " +
+      "SELECT u.id, u.display_name, u.xp, u.streak_cur, u.streak_best, u.streak_day, u.session_best, SUM(h.seconds) AS seconds FROM hours h JOIN users u ON u.id = h.user_id " +
         "WHERE h.hour > ? AND u.hidden = 0 GROUP BY h.user_id HAVING SUM(h.seconds) > 0 " +
         "ORDER BY seconds DESC, u.created_at ASC LIMIT ?"
     )
       .bind(hourOf(Date.now()) - board.hours, BOARD_SIZE)
       .all());
   }
-  const entry = { at: Date.now(), rows: toRows(results) };
+  // IDs stay on the server: kept beside the rows only to work out medals.
+  const entry = { at: Date.now(), rows: toRows(results), ids: results.map((x) => x.id) };
   boardCache.set(name, entry);
   return entry;
 }
@@ -500,13 +501,41 @@ async function ranksFor(user, env) {
 
 // Every board in one call, plus your own ranks when signed in, so the popup
 // needs one request a minute for all of it.
+// Medals (name colors): on every board, rows ranked 1-3 get `medal` 1, 2 or 3
+// (gold, silver, bronze) for their rank on that board; 4th and below get none.
+// Your own `me.medal` (the color of your name on the Goon tab) is your best
+// top-3 placing on Level, Time watched (all time), Current streak or Longest
+// session (all time).
+const MEDAL_BOARDS = ["level", "time", "streak", "sessionBest"]; // streak = current streak
+// Developers (DEV_IDS) get `dev: true` instead: a purple tag that takes the
+// place of any medal color.
+const devIds = (env) => new Set(String(env.DEV_IDS || "").split(",").map((x) => x.trim()).filter(Boolean));
+
 async function leaderboards(user, env) {
   const names = Object.keys(BOARDS);
   const entries = await Promise.all(names.map((n) => boardRows(n, env)));
+  const medal = new Map(); // user id -> 1..3
+  names.forEach((n, i) => {
+    if (!MEDAL_BOARDS.includes(n)) return;
+    entries[i].ids.slice(0, 3).forEach((id, place) => {
+      if (!medal.has(id) || medal.get(id) > place + 1) medal.set(id, place + 1);
+    });
+  });
+  const devs = devIds(env);
   const boards = {};
-  names.forEach((n, i) => (boards[n] = entries[i].rows));
+  names.forEach((n, i) => {
+    boards[n] = entries[i].rows.map((row, j) => {
+      const id = entries[i].ids[j];
+      if (devs.has(id)) return Object.assign({}, row, { dev: true });
+      return row.rank <= 3 ? Object.assign({}, row, { medal: row.rank }) : row;
+    });
+  });
   const body = { updatedAt: Math.min(...entries.map((e) => e.at)), boards };
-  if (user) body.me = await ranksFor(user, env);
+  if (user) {
+    body.me = await ranksFor(user, env);
+    body.me.medal = user.hidden ? 0 : medal.get(user.id) || 0;
+    body.me.dev = devs.has(user.id);
+  }
   return json(body, 200, { "cache-control": user ? "no-store" : "public, max-age=60" });
 }
 

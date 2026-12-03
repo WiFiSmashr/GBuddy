@@ -513,6 +513,11 @@
     t("topTerms sorts by count then name", () => eq(GB.topTerms({ b: 2, a: 2, c: 5 }, 2), [{ term: "c", count: 5 }, { term: "a", count: 2 }]));
 
     // Summary
+    t("level titles: 50 unique, emoji changes every 5 levels, last title kept past 50", () => {
+      const all = []; for (let l = 1; l <= 50; l++) { const x = GB.levelTitle(l); all.push(x.emoji + " " + x.title); }
+      eq([new Set(all).size, all[0], all[4], all[5], all[19], all[49], GB.levelTitle(80).title],
+        [50, "🐣 Goonling", "🐣 Goon Stablehand", "🛡️ Goon Squire", "🧙 Goondalf the Grey", "🌌 Goon Almighty", "Goon Almighty"]);
+    });
     t("tiers", () => eq([60, 299, 300, 1800, 1801, 3600, 3601, 10800, 10801, 21600, 21601, 50000].map(GB.tierFor),
       ["💨 Speedrun", "💨 Speedrun", "🏃 Solid effort", "🏃 Solid effort", "🏋️ Endurance mode", "🏋️ Endurance mode",
        "🏅 Marathon", "🏅 Marathon", "🐉 Dragoon", "🐉 Dragoon", "👑 Goon God", "👑 Goon God"]));
