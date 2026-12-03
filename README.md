@@ -53,14 +53,37 @@ browsers (**Microsoft Edge**, **Brave**, **Opera**, **Vivaldi**).
 
 ### 1. Download
 
-1. At the top of this page, click the green **<> Code** button.
-2. Click **Download ZIP**.
-3. Find `GBuddy-main.zip` in your Downloads folder and extract it:
+Pick one of the two options. Either way, you end up with a folder that contains `manifest.json`:
+that's the folder you'll load in step 2, called **your GBuddy folder** below.
+
+#### Option A: Quick download (recommended)
+
+**[⬇️ Download Goon Buddy](https://download-directory.github.io/?url=https%3A%2F%2Fgithub.com%2FWiFiSmashr%2FGBuddy%2Ftree%2Fmain%2Fextension)**
+
+This downloads only the extension, so it's smaller and faster than the full repository.
+
+> [!NOTE]
+> This link uses [download-directory.github.io](https://github.com/download-directory/download-directory.github.io),
+> a free third-party site that zips a single folder from GitHub in your browser. It isn't run by
+> Goon Buddy. If you'd rather not use it, choose Option B.
+
+1. Click the link above. The download starts by itself after a few seconds.
+2. Find `WiFiSmashr GBuddy main extension.zip` in your Downloads folder and extract it:
    - **Windows:** right-click it → **Extract All…** → **Extract**.
    - **Mac:** double-click it.
-4. Move the extracted `GBuddy-main` folder somewhere it can stay, such as your Documents folder.
-   Your browser loads the extension from this folder every time it starts, so **don't delete or
-   move it** after installing.
+3. Rename the extracted folder to `GBuddy` (optional, but easier to find) and move it somewhere
+   it can stay, such as your Documents folder. This is your GBuddy folder.
+
+#### Option B: Full download from GitHub
+
+1. At the top of this page, click the green **<> Code** button, then **Download ZIP**.
+2. Find `GBuddy-main.zip` in your Downloads folder and extract it (as in Option A).
+3. Move the extracted `GBuddy-main` folder somewhere it can stay, such as your Documents folder.
+   Your GBuddy folder is the **`extension`** folder inside it.
+
+> [!IMPORTANT]
+> Your browser loads Goon Buddy from this folder every time it starts, so **don't delete or move
+> it** after installing.
 
 ### 2. Load it into your browser
 
@@ -76,10 +99,9 @@ browsers (**Microsoft Edge**, **Brave**, **Opera**, **Vivaldi**).
 2. Turn on **Developer mode**. In Chrome it's the switch in the top-right corner; in Edge it's in
    the left sidebar.
 3. Click **Load unpacked**. A folder picker opens.
-4. Open the `GBuddy-main` folder and select the **`extension`** folder inside it (the one that
-   contains `manifest.json`), then click **Select Folder**.
-5. **GBuddy** appears in your list of extensions. If it shows an **Errors** button, check that
-   you picked the `extension` folder and not `GBuddy-main` itself.
+4. Select your GBuddy folder (the one that contains `manifest.json`), then click **Select Folder**.
+5. **GBuddy** appears in your list of extensions. If you get an error instead, check that you
+   picked the folder that directly contains `manifest.json`.
 
 ### 3. Pin it and set it up
 
@@ -103,9 +125,9 @@ The list of supported sites updates by itself about once an hour. To get a new v
 extension itself:
 
 1. **Copy your recovery code** (Settings → Account) as a backup.
-2. Download the ZIP again, as in [step 1](#1-download).
-3. Replace the contents of your existing `GBuddy-main` folder with the new files. Keep the folder
-   in the same place.
+2. Download it again, the same way as in [step 1](#1-download).
+3. Replace the contents of your existing GBuddy folder with the new files. Keep the folder in the
+   same place.
 4. On the extensions page, click the reload ↻ icon on the GBuddy card.
 
 Your XP, level and name stay with your ID. If they ever go missing (for example, because the
@@ -115,17 +137,17 @@ your recovery code.
 ## Uninstalling
 
 Open Settings → **Reset everything** first if you want your data deleted from the server too.
-Then go to the extensions page, click **Remove** on GBuddy, and delete the `GBuddy-main`
-folder.
+Then go to the extensions page, click **Remove** on GBuddy, and delete your GBuddy folder.
 
 ## Troubleshooting
 
 | Problem | Fix |
 | --- | --- |
 | No **Load unpacked** button | Turn on **Developer mode** on the extensions page. |
-| "Manifest file is missing or unreadable" | You selected the wrong folder. Pick the `extension` folder inside `GBuddy-main`. |
+| "Manifest file is missing or unreadable" | You selected the wrong folder. Pick the folder that directly contains `manifest.json` (with Option B, that's the `extension` folder inside `GBuddy-main`). |
+| The quick download doesn't start | Wait a few seconds; the site gathers the files first. If it still fails (GitHub sometimes limits how often it can be used), use Option B. |
 | XP isn't going up | Make sure a session is running, and that the tab is visible (not minimized or behind other windows). The popup's **This page** card says whether the page counts. |
-| The extension disappeared after a restart | The `GBuddy-main` folder was moved or deleted. Load it again, then restore your progress with your recovery code. |
+| The extension disappeared after a restart | Your GBuddy folder was moved or deleted. Load it again, then restore your progress with your recovery code. |
 
 ## For developers
 
