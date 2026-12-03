@@ -2,25 +2,52 @@
   "version": 1,
   "_note": "STARTER RULES. Placeholder lists only: replace with the real lists. Holds no user data.",
   "domains": {
-    "_note": "Dedicated adult sites: any playing video on these hosts or their subdomains counts. Unverified draft list.",
+    "_note": "Dedicated adult sites: videos count at the full rate, browsing at the scroll rate. Unverified draft list; many entries from an old public directory may no longer be live.",
     "tube": [
       "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "redtube.com", "youporn.com",
       "spankbang.com", "eporner.com", "tube8.com", "tnaflix.com", "thumbzilla.com", "drtuber.com",
       "porntrex.com", "hqporner.com", "txxx.com", "hclips.com", "beeg.com", "porn.com",
       "sunporno.com", "nuvid.com", "empflix.com", "pornone.com",
-      "erothots.co", "erome.com", "thothub.to", "noodlemagazine.com"
+      "erothots.co", "erome.com", "thothub.to", "noodlemagazine.com",
+      "smutr.com", "vporn.com", "videolovesyou.com", "perfectgirls.net", "buttnakednasty.com",
+      "pornerbros.com", "freudbox.com", "alphaporno.com", "spankwire.com", "orgasm.com", "fapdu.com",
+      "pornhost.com", "xogogo.com", "xxxbunker.com", "porndope.com", "keezmovies.com", "hdporn.net",
+      "submityourflicks.com", "fucktube.com", "youjizz.com", "porngale.com", "pornrabbit.com",
+      "fookgle.com", "pornative.com", "dailee.com", "pornsharia.com", "sexfans.org", "fux.com",
+      "kuntfutube.com", "vidxnet.com", "jizzbox.com", "smoder.com", "eroxia.com", "pornoxo.com",
+      "thegootube.com", "pornheed.com", "fuckuh.com", "yourpornjizz.com", "lubetube.com", "porncor.com",
+      "4tube.com", "pornorake.com", "slutload.com", "maxjizztube.com", "yporn.tv", "zuzandra.com",
+      "moviesguy.com", "dirtydirtyangels.com",
+      "javladies.com", "thisav.com", "bondagetube.tv", "femdom-tube.com", "ashemaletube.com", "ast.tv",
+      "asianxtv.com", "asiantubesex.com", "bigtits.com", "hardsextube.com", "stileproject.com",
+      "extremetube.com", "deviantclip.com", "spankingtube.com", "analxtv.com", "hentaixtv.com", "myhentai.tv",
+      "flingtube.com", "amateurxtv.com", "freeamateurstube.com", "burningcamel.com", "yuvutu.com",
+      "xxxaporn.com", "unitedhomeporn.com", "yourfreeporn.us"
     ],
     "studios": [
       "brazzers.com", "realitykings.com", "bangbros.com", "naughtyamerica.com", "mofos.com",
       "twistys.com", "babes.com", "vixen.com", "blacked.com", "tushy.com", "evilangel.com",
-      "digitalplayground.com"
+      "digitalplayground.com",
+      "pornhubpremium.com", "videobox.com", "rk.com", "mofosnetwork.com", "teamskeet.com",
+      "crazyfetishpass.com", "brazzersnetwork.com", "pornprosnetwork.com", "twistysnetwork.com",
+      "babesnetwork.com", "fakehub.com", "tiny4k.com", "iknowthatgirl.com", "netvideogirls.com",
+      "exxxtrasmall.com", "javhq.com", "myveryfirsttime.com", "castingcouch-hd.com", "ftvgirls.com",
+      "hegre-art.com"
     ],
     "cams": [
       "chaturbate.com", "stripchat.com", "bongacams.com", "camsoda.com", "myfreecams.com",
-      "livejasmin.com", "cam4.com"
+      "livejasmin.com", "cam4.com",
+      "streamate.com", "cams.com", "imlive.com", "flirt4free.com", "camster.com", "ifriends.net"
     ],
     "creators": [
-      "onlyfans.com", "fansly.com"
+      "onlyfans.com", "fansly.com", "manyvids.com", "clips4sale.com"
+    ],
+    "images": [
+      "imagefap.com", "fuskator.com", "pornstill.com", "justpicsplease.com", "fappyness.com", "nsfwjpg.com",
+      "apinaporn.com", "apina.biz", "sheposes.com", "pichunter.com", "boobstr.com", "azgals.com",
+      "coedcherry.com", "hq69.com", "kindgirls.com", "deluxebabes.com", "foxhq.com", "hottystop.com",
+      "definebabe.com", "definefetish.com", "bootyoftheday.co", "xxx-cosplay.com",
+      "gelbooru.com", "rule34.xxx", "hentai-foundry.com", "futahentai.com", "hentairules.net"
     ]
   },
   "ads": {
@@ -38,13 +65,18 @@
   "gifs": {
     "_note": "GIF sites: GIFs count like comic sites (same multiplier and scroll window as `comics`). A clip that is a real video (videoRule: has sound, or at least minSeconds long) counts at the full video rate, on the site and in its players embedded in counted pages.",
     "videoRule": { "audioMeansVideo": true, "minSeconds": 60 },
-    "domains": ["redgifs.com"]
+    "domains": ["redgifs.com", "nwsgifs.com", "gifporntube.com", "porn-gifs.co", "gfycatporn.com"]
   },
   "comics": {
     "_note": "Comic sites: no video needed. Time counts while the user has scrolled within the last activitySeconds, and earns `multiplier` x the normal rate (after streak/event bonuses).",
     "multiplier": 0.5,
     "activitySeconds": 30,
-    "domains": ["multporn.net"]
+    "domains": [
+      "multporn.net",
+      "e-hentai.org", "nhentai.net", "hbrowse.com", "fakku.net", "doujins.com", "myhentaicomics.com",
+      "hentai4manga.com", "luscious.net",
+      "oglaf.com", "slimythief.com", "doctorvoluptua.com", "menagea3.net", "thetalkingcunt.nl"
+    ]
   },
   "platforms": {
     "reddit": {
