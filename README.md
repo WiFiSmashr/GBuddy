@@ -22,11 +22,24 @@ After editing any file, click the reload ↻ icon on the GBuddy card and refresh
 
 ### How a second counts
 
-All of these must be true: the session is on ("Start Goon Sesh"), the page is classified
-explicit, a `<video>` is playing and its position is advancing, and the tab is displayed
-(the selected tab in a window that isn't minimized or fully covered). The window does not
-need focus, so time keeps counting while the GBuddy popup is open. Credit is wall-clock (max 1 s per real second across all tabs),
-so 2x playback or several tabs earn nothing extra.
+The session must be on ("Start Goon Sesh") and the tab displayed (the selected tab in a window
+that isn't minimized or fully covered; the window doesn't need focus, so time keeps counting while
+the GBuddy popup is open). Then, on any adult page (listed site, NSFW subreddit, comic or GIF site):
+
+- **Full rate** while a real (non-ad) `<video>` is playing and its position is advancing.
+- **Half rate (0.5x)** for all other time on the page, but only while you've scrolled within the
+  last 30 s (`comics.multiplier` and `comics.activitySeconds` set both for every site).
+
+Comic sites have no videos, so they only ever earn the half rate. Credit is wall-clock (max 1 s
+per real second across all tabs), so 2x playback or several tabs earn nothing extra.
+
+### Debug panel
+
+**Settings → Debug** shows a live panel in the popup: the XP rate being earned right now (XP/s and
+XP/min), what's earning it (video, scrolling, GIF-site video) and the full breakdown (base rate,
+streak and event bonuses, content rate, total multiplier, daily cap left). When nothing is
+earning, it says why (no session, the last refused reason for this tab, or nothing playing or
+scrolling). Kept in memory only.
 
 ### Ads never count
 
@@ -60,6 +73,39 @@ Sites in the rules file's `comics.domains` count without any video:
   page you scrolled, pages viewed, tags). No screenshots for comics.
 
 To add another comic site, add its domain to `comics.domains`.
+
+### GIF sites
+
+Sites in `gifs.domains` host both GIFs and real videos:
+
+- **GIFs** count **exactly like comic sites**: 0.5x, only while scrolling within the last 30 s.
+- **Videos** count at the **full video rate** while they play. A clip is a video if it **has a sound
+  track** or is **at least 60 s long** (`gifs.videoRule`: `audioMeansVideo`, `minSeconds`).
+- When a GIF site's player is **embedded** in a counted page (e.g. an NSFW subreddit), its videos
+  count at the full rate; its GIFs earn nothing on their own, since the page's scroll credit
+  already covers them.
+- GIF-site GIFs add to session time, XP and tags but not the 📖 count; GIF-site videos count as videos.
+
+### Reddit
+
+Reddit counts **only inside NSFW subreddits**:
+
+- **Videos** in a post count at the **full rate**, one video per post (titled with the post title).
+  This includes videos in **crossposts**, which are counted as the original post. New Reddit draws
+  its players inside shadow DOM; GBuddy searches inside it for videos, posts and promoted posts.
+- **Scrolling** the subreddit (when no video is playing) counts like a comic site: **0.5x**, only
+  while you've scrolled within the last 30 s.
+- Whether a subreddit is NSFW is decided only by the extension, in this order: Reddit's NSFW
+  warning on the page or every post on the page marked NSFW; **Reddit's own over-18 flag**
+  (`about.json`, with your own session, also from the background worker if the page's request
+  fails; a redirect to Reddit's over-18 page counts as NSFW); the page again a few seconds later.
+  The page checks can only say "yes", never "no", and their selectors live in
+  `platforms.reddit.nsfwSignals`. The answer is cached on this device for 7 days (subreddit name
+  and flag only). If nothing decides, the popup's rule line says why
+  ("couldn't confirm r/… is NSFW (…)") and it retries after 2 minutes.
+- Subreddits in `platforms.reddit.subreddits` always count; set `autoDetectNsfw` to `false` to
+  count only those.
+- The Reddit home feed, `r/all` style feeds of non-NSFW subreddits, and promoted posts never count.
 
 ### Advanced stats (opt-in)
 
@@ -102,12 +148,19 @@ This also lets you test the whole loop on any video site before the real lists e
 | `test/make-icons.html` | Redraws the icons; open it served by `test/serve.ps1` and save each PNG |
 | `test/advanced-preview.html` | The Advanced stats page with fake data; open with `?id=1` (add `&comicsOnly` for a comics-only session) |
 | `test/comic-scroll-test.html` | Runs the real content script on a fake comic page to check the scroll rule |
+| `test/crosspost-test.html` | A crosspost whose player is inside shadow DOM, next to a promoted post |
+| `test/gif-video-test.html` | GIF vs video on a GIF site or its embedded player (`?where=site|embed&clip=gif|video`) |
+| `test/reddit-check-test.html` | The subreddit NSFW check with Reddit's reply faked (`?case=json`, `page`, `redirect`, `fail`) |
+| `test/reddit-flow-test.html` | Runs the real content script on a fake NSFW subreddit: video at full rate, then scrolling |
 | `test/ad-flow-test.html` | Runs the real content script on a fake player with a pre-roll ad, then content |
 
 ### Rules file format
 
 - `domains`: any playing video on these hosts (and their subdomains) counts.
-- `platforms.reddit.subreddits`: subreddit names (without `r/`) whose pages count.
+- `platforms.reddit.subreddits`: extra subreddit names (without `r/`) that always count, on top
+  of subreddits Reddit flags as NSFW (`autoDetectNsfw`).
+- `gifs.domains`: GIF-only sites, counted like comic sites.
+- `ads.containerSelectors`: page elements (like promoted posts) whose videos are always ads.
 - `platforms.<x|bluesky|tumblr|telegram|discord>`: `tags` (hashtags) and `keywords`
   (whole words/phrases) matched against the post around the video; one match is enough.
   `postSelector` / `textSelector` say where the post and its text are in the page.

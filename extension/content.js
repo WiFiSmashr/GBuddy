@@ -29,6 +29,74 @@
     configUrl = location.href;
     configAt = Date.now();
     config = await send({ type: "classify", isTop });
+    if (config && typeof config.checkSubreddit === "string" && isTop) checkSubreddit(config.checkSubreddit);
+  }
+
+  // ---------- Reddit: is this subreddit NSFW? ----------
+  // Tried in order, stopping at the first clear answer:
+  //  1. the page itself: Reddit's NSFW warning, or every post marked NSFW
+  //  2. Reddit's own over-18 flag (the subreddit's about.json, same site, your session)
+  //  3. the same lookup made by the background worker
+  //  4. the page again a few seconds later (posts load late)
+  // A clear answer is cached by the background for a week. If nothing gives
+  // one, the reason is shown in the popup and it's retried after 2 minutes.
+  const subChecks = new Map(); // sub -> time of last attempt
+  const SUB_RETRY_MS = 2 * 60 * 1000;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function checkSubreddit(sub) {
+    const last = subChecks.get(sub);
+    if (last && Date.now() - last < SUB_RETRY_MS) return;
+    subChecks.set(sub, Date.now());
+    const platform = config && config.redditPlatform;
+    const report = async (over18, how) => {
+      await send({ type: "subredditNsfw", sub, over18, how });
+      refreshConfig();
+    };
+
+    // Reddit's over-18 confirmation page itself.
+    if (/^\/over18/.test(location.pathname)) return report(true, "Reddit's over-18 page");
+
+    let page = GB.pageNsfwSignal(document, platform);
+    if (page.nsfw) return report(true, page.how);
+
+    let lookup;
+    try {
+      const res = await fetch("/r/" + encodeURIComponent(sub) + "/about.json", { credentials: "include" });
+      lookup = await GB.readAboutResponse(res);
+    } catch (e) {
+      lookup = { over18: null, detail: "request failed" };
+    }
+    if (lookup.over18 !== null) return report(lookup.over18, lookup.detail);
+
+    const bg = await send({ type: "subredditLookup", sub });
+    if (bg && bg.over18 !== null && bg.over18 !== undefined) return report(bg.over18, bg.detail);
+
+    await sleep(4000);
+    page = GB.pageNsfwSignal(document, platform);
+    if (page.nsfw) return report(true, page.how);
+
+    const detail = "lookup: " + lookup.detail + (bg ? "; background lookup: " + bg.detail : "") + "; page: " + page.how;
+    await send({ type: "subredditCheckFailed", sub, detail });
+    refreshConfig();
+  }
+
+  // The Reddit post around a video (new and old Reddit layouts), so each post's
+  // video counts as its own video with the post's title and link.
+  // The player usually sits inside shadow DOM, and crosspost cards nest the
+  // original post's player, so this searches through shadow roots and takes the
+  // nearest post (for a crosspost that is the original post, when Reddit nests it).
+  function redditPost(video) {
+    const p = GB.closestComposed(video, "shreddit-post[permalink]");
+    if (p) {
+      return { url: new URL(p.getAttribute("permalink"), location.origin).href, title: p.getAttribute("post-title") || "" };
+    }
+    const t = GB.closestComposed(video, ".thing[data-permalink]");
+    if (t) {
+      const a = t.querySelector("a.title");
+      return { url: new URL(t.getAttribute("data-permalink"), location.origin).href, title: a ? a.textContent.trim() : "" };
+    }
+    return null;
   }
 
   // A video is "really playing" if it is not paused/ended/buffering and its
@@ -51,9 +119,9 @@
     send({ type: "adSeen", reason });
   }
 
-  // ---------- Comic sites: scroll activity ----------
-  // Time on a comic site counts only while the user has scrolled within the
-  // last `activitySeconds` (30 s). Opening a page counts as activity, so the
+  // ---------- Scroll credit: comic sites, GIF sites, NSFW subreddits ----------
+  // Time counts only while the user has scrolled within the last
+  // `activitySeconds` (30 s). Opening a page counts as activity, so the
   // first 30 s of a new page count before the first scroll.
   let lastScrollAt = Date.now();
   let scrollDepth = 0; // 0..1, how far down the page (or its main scroller)
@@ -69,15 +137,20 @@
     { capture: true, passive: true }
   );
 
-  function comicTick() {
-    if (!isTop) return; // the page itself is the comic; ignore frames
-    if (Date.now() - lastScrollAt > (config.activitySeconds || 30) * 1000) return;
+  function scrollTick() {
+    if (!isTop) return; // the page itself is what's being scrolled; ignore frames
+    const s = config.scroll || config; // comic/GIF sites carry the settings at the top level
+    if (Date.now() - lastScrollAt > (s.activitySeconds || 30) * 1000) return;
+    const sub = config.subreddit;
     send({
       type: "tick",
-      videoKey: GB.comicKeyFor(location.href),
-      title: pageTitle(),
-      tags: pageTags(),
-      url: location.href,
+      scroll: true,
+      scrollKind: config.scrollKind || "comic",
+      // A subreddit is one item per session; comic/GIF pages one per comic.
+      videoKey: sub ? "reddit:r/" + sub : GB.comicKeyFor(location.href),
+      title: sub ? "r/" + sub : pageTitle(),
+      tags: sub ? [] : pageTags(),
+      url: sub ? location.origin + "/r/" + sub + "/" : location.href,
       scrollDepth,
       match: config.rule,
     });
@@ -217,8 +290,9 @@
     if (!config) return;
 
     // Check every video each second so each one's last position stays fresh.
+    // findVideos also looks inside shadow DOM (new Reddit's players).
     const playing = [];
-    for (const v of document.querySelectorAll("video")) {
+    for (const v of GB.findVideos(document)) {
       const pos = advancing(v);
       if (pos) playing.push({ v, pos });
     }
@@ -229,8 +303,50 @@
       return;
     }
     if (config.kind === "none") return;
-    if (config.kind === "comic") return comicTick();
+    // A GIF site's player embedded in another page: only its real videos count
+    // (full rate); its GIFs are covered by the page's own scroll credit.
+    if (config.kind === "gifEmbed") return void gifVideoTick(playing);
+    if (config.kind === "comic") {
+      // On a GIF site, a real video counts at the full rate; GIFs and browsing at the scroll rate.
+      if (config.scrollKind === "gif" && gifVideoTick(playing)) return;
+      return scrollTick();
+    }
+    if (videoTick(playing)) return; // a real video counts at the full rate
+    if (config.scroll) scrollTick(); // otherwise scrolling (e.g. NSFW subreddit) counts at the scroll rate
+  }
 
+  // GIF sites: one full-rate tick for the first playing clip that is a real
+  // video (has sound, or is long enough). Returns true if sent.
+  function gifVideoTick(playing) {
+    for (const { v, pos } of playing) {
+      const adReason = GB.videoAdReason(v, location.href, { ads: config.ads });
+      if (adReason) {
+        reportAd(adReason);
+        continue;
+      }
+      const why = GB.gifClipIsVideo(v, config.videoRule);
+      if (!why) continue; // a GIF: scroll rate only
+      const videoKey = GB.videoKeyFor(location.href, v.currentSrc || v.src, v.duration);
+      send({
+        type: "tick",
+        gifVideo: true,
+        videoKey,
+        title: pageTitle(),
+        tags: pageTags(),
+        url: location.href,
+        position: config.advanced
+          ? { from: pos.from, to: pos.to, duration: Number.isFinite(v.duration) ? v.duration : null }
+          : null,
+        match: config.rule + " · video (" + why + ")",
+      });
+      maybeShot(v, videoKey);
+      return true;
+    }
+    return false;
+  }
+
+  // One tick for the first real (non-ad) playing video. Returns true if sent.
+  function videoTick(playing) {
     for (const { v, pos } of playing) {
       // Ads never count: skip this video, keep looking for real content.
       const adReason = GB.videoAdReason(v, location.href, { ads: config.ads });
@@ -242,6 +358,24 @@
       const position = config.advanced
         ? { from: pos.from, to: pos.to, duration: Number.isFinite(v.duration) ? v.duration : null }
         : null;
+
+      if (config.kind === "explicit" && config.subreddit) {
+        // NSFW subreddit: each post's video is its own video.
+        const post = isTop ? redditPost(v) : null;
+        const pageUrl = post ? post.url : location.href;
+        const videoKey = GB.videoKeyFor(pageUrl, v.currentSrc || v.src, v.duration);
+        send({
+          type: "tick",
+          videoKey,
+          title: post ? post.title : null,
+          tags: isTop ? ["r/" + config.subreddit] : null,
+          url: isTop ? pageUrl : null,
+          position,
+          match: config.rule,
+        });
+        maybeShot(v, videoKey);
+        return true;
+      }
 
       if (config.kind === "explicit") {
         if (isTop && metaSentFor !== location.href) {
@@ -260,7 +394,7 @@
           match: config.rule,
         });
         maybeShot(v, videoKey);
-        return; // at most one tick per frame per second
+        return true; // at most one tick per frame per second
       }
 
       if (config.kind === "post" && config.platform) {
@@ -278,9 +412,10 @@
           match: config.platformName + ": matched " + hit,
         });
         maybeShot(v, post.key);
-        return;
+        return true;
       }
     }
+    return false;
   }
 
   refreshConfig();

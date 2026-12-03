@@ -32,7 +32,13 @@
       "hilltopads.net", "clickadu.com", "crakrevenue.com", "adxpansion.com", "twinrdsrv.com",
       "doubleclick.net", "googlesyndication.com", "imasdk.googleapis.com", "adnxs.com", "adsrvr.org"
     ],
-    "embedHosts": []
+    "embedHosts": [],
+    "containerSelectors": ["shreddit-ad-post", "shreddit-post[promoted]", ".promotedlink", "[data-promoted='true']"]
+  },
+  "gifs": {
+    "_note": "GIF sites: GIFs count like comic sites (same multiplier and scroll window as `comics`). A clip that is a real video (videoRule: has sound, or at least minSeconds long) counts at the full video rate, on the site and in its players embedded in counted pages.",
+    "videoRule": { "audioMeansVideo": true, "minSeconds": 60 },
+    "domains": ["redgifs.com"]
   },
   "comics": {
     "_note": "Comic sites: no video needed. Time counts while the user has scrolled within the last activitySeconds, and earns `multiplier` x the normal rate (after streak/event bonuses).",
@@ -44,6 +50,8 @@
     "reddit": {
       "hosts": ["reddit.com"],
       "match": "subreddit",
+      "_note": "Counts only inside NSFW subreddits: videos at full rate, scrolling like a comic site. NSFW is read from Reddit's own over-18 flag (autoDetectNsfw); `subreddits` are extra ones that always count.",
+      "autoDetectNsfw": true,
       "subreddits": []
     },
     "x": {

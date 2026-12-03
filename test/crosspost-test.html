@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Crosspost and shadow DOM test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; }</style>
+</head>
+<body>
+  <h1>Crosspost and shadow DOM test</h1>
+  <p>Runs the real content script on a fake NSFW subreddit feed where the video player is inside shadow DOM
+     (like new Reddit) and sits in a crosspost card. A promoted post's video plays too and must be skipped.
+     Serve with test/serve.ps1. Takes ~4 s.</p>
+  <pre id="out">running…</pre>
+  <shreddit-post promoted permalink="/r/ads/comments/2/promo/" post-title="Promoted">
+    <fake-player id="adPlayer"></fake-player>
+  </shreddit-post>
+  <shreddit-post permalink="/r/testsub/comments/1/crosspost/" post-title="Crosspost wrapper">
+    <shreddit-post permalink="/r/originalsub/comments/9/original_post/" post-title="Original post title">
+      <fake-player id="xpPlayer"></fake-player>
+    </shreddit-post>
+  </shreddit-post>
+  <script>
+    customElements.define("fake-player", class extends HTMLElement {
+      constructor() {
+        super();
+        this.attachShadow({ mode: "open" }).innerHTML = `<video muted playsinline style="width:320px;height:180px;display:block;background:#000"></video>`;
+      }
+    });
+    window.ticks = [];
+    window.ads = [];
+    window.chrome = { runtime: { sendMessage: async (m) => {
+      if (m.type === "classify") return { kind: "explicit", rule: "reddit: NSFW r/testsub", subreddit: "testsub", scrollKind: "reddit",
+        scroll: { multiplier: 0.5, activitySeconds: 30 }, tagLabels: [], siteTagSelectors: {},
+        ads: { hosts: [], containerSelectors: ["shreddit-ad-post", "shreddit-post[promoted]"] } };
+      if (m.type === "tick") ticks.push(m);
+      if (m.type === "adSeen") ads.push(m.reason);
+      return null;
+    } } };
+    const c = document.createElement("canvas"); c.width = 160; c.height = 90;
+    const ctx = c.getContext("2d"); let n = 0;
+    setInterval(() => { ctx.fillStyle = `hsl(${(n += 7) % 360},60%,50%)`; ctx.fillRect(0, 0, 160, 90); }, 50);
+    // The promoted post plays first in the page, so a naive check would pick it.
+    for (const id of ["adPlayer", "xpPlayer"]) {
+      const v = document.getElementById(id).shadowRoot.querySelector("video");
+      v.srcObject = c.captureStream(20);
+      v.play();
+    }
+  </script>
+  <script src="../extension/lib/core.js"></script>
+  <script src="../extension/content.js"></script>
+  <script>
+    (async () => {
+      await new Promise((r) => setTimeout(r, 3500));
+      const vt = ticks.filter((t) => !t.scroll);
+      const t0 = vt[0] || {};
+      const res = { videoTicks: vt.length, title: t0.title, url: t0.url, adsSkipped: ads };
+      const pass = vt.length >= 2 && t0.title === "Original post title" && /\/r\/originalsub\/comments\/9\//.test(t0.url || "")
+        && ads.includes("promoted post") && !vt.some((t) => /promo/.test(t.url));
+      document.getElementById("out").textContent = (pass ? "PASS " : "FAIL ") + JSON.stringify(res);
+      document.title = pass ? "PASS" : "FAIL";
+    })();
+  </script>
+</body>
+</html>

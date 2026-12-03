@@ -88,6 +88,12 @@
       events: [{ domain: "adult.example", date: "2026-12-25", multiplier: 2 }],
     };
     const k = (url, ov) => GB.classifyUrl(url, testRules, ov).kind;
+    t("explicit pages (listed, or marked) browse at the scroll rate", () => {
+      const r = Object.assign({ comics: { multiplier: 0.5, activitySeconds: 30 } }, testRules);
+      for (const c of [GB.classifyUrl("https://adult.example/v/1", r, {}), GB.classifyUrl("https://x.test/", r, { sites: { "x.test": true } })]) {
+        eq([c.kind, c.scrollKind, c.scroll], ["explicit", "site", { multiplier: 0.5, activitySeconds: 30 }]);
+      }
+    });
     t("listed domain + subdomain", () => eq([k("https://adult.example/v/1"), k("https://www.adult.example/")], ["explicit", "explicit"]));
     t("grouped domains flatten, notes skipped", () => eq(
       GB.flattenDomains({ _note: "x", tube: ["a.com"], cams: ["b.com"] }), ["a.com", "b.com"]));
@@ -225,6 +231,107 @@
     });
     t("overlay banner during real playback doesn't stop counting", () =>
       eq(GB.videoAdReason(player(`<div style="width:640px;height:360px">${vid}<div class="overlay-banner">Advertisement · Close</div></div>`), adPage, adRules), null));
+
+    // NSFW subreddits and GIF sites
+    const redditRules = {
+      comics: { multiplier: 0.5, activitySeconds: 30, domains: ["comics.test"] },
+      gifs: { domains: ["gifs.test"] },
+      platforms: { reddit: { hosts: ["reddit.test"], match: "subreddit", autoDetectNsfw: true, subreddits: ["ListedOne"] } },
+      ads: { containerSelectors: ["shreddit-ad-post", "shreddit-post[promoted]"] },
+    };
+    const rc = (url, nsfwSubs) => GB.classifyUrl(url, redditRules, {}, { nsfwSubs });
+    t("NSFW subreddit: explicit with scroll credit", () => {
+      const c = rc("https://www.reddit.test/r/SomeSub/comments/abc", { somesub: true });
+      eq([c.kind, c.subreddit, c.scrollKind, c.scroll], ["explicit", "somesub", "reddit", { multiplier: 0.5, activitySeconds: 30 }]);
+    });
+    t("listed subreddit counts without a check", () => eq(rc("https://reddit.test/r/listedone", {}).kind, "explicit"));
+    t("non-NSFW subreddit never counts", () => eq(rc("https://reddit.test/r/cats", { cats: false }).kind, "none"));
+    t("unknown subreddit asks for a check", () => eq([rc("https://reddit.test/r/newsub", {}).kind, rc("https://reddit.test/r/newsub", {}).checkSubreddit], ["none", "newsub"]));
+    t("reddit home and auto-detect off never count", () => {
+      eq(rc("https://reddit.test/", { x: true }).kind, "none");
+      const off = JSON.parse(JSON.stringify(redditRules)); off.platforms.reddit.autoDetectNsfw = false;
+      eq(GB.classifyUrl("https://reddit.test/r/newsub", off, {}, {}).checkSubreddit, undefined);
+    });
+    t("GIF site behaves like a comic site", () => {
+      const c = rc("https://www.gifs.test/watch/x", {});
+      eq([c.kind, c.scrollKind, c.multiplier, c.activitySeconds], ["comic", "gif", 0.5, 30]);
+    });
+    t("comic site keeps scrollKind comic", () => eq(rc("https://comics.test/c/1", {}).scrollKind, "comic"));
+    t("GIF embed on a subreddit: not an ad, counts as scrolling", () => {
+      eq(GB.frameAdReason("https://www.gifs.test/ifr/x", "https://reddit.test/r/somesub", redditRules), null);
+      eq(GB.scrollEmbedKind("https://www.gifs.test/ifr/x", "https://reddit.test/r/somesub", redditRules), "gif");
+      eq(GB.scrollEmbedKind("https://www.gifs.test/ifr/x", "https://gifs.test/watch/x", redditRules), null);
+    });
+    t("promoted Reddit post video is an ad", () => {
+      const w = document.createElement("div");
+      w.innerHTML = `<shreddit-post promoted><video style="width:320px;height:180px;display:block"></video></shreddit-post>`;
+      lab.append(w);
+      eq(GB.videoAdReason(w.querySelector("video"), "https://reddit.test/r/somesub", redditRules), "promoted post");
+    });
+
+    // Shadow DOM (new Reddit players) and crossposts
+    if (!customElements.get("fake-player")) {
+      customElements.define("fake-player", class extends HTMLElement {
+        constructor() {
+          super();
+          this.attachShadow({ mode: "open" }).innerHTML = `<div class="frame"><video style="width:320px;height:180px;display:block"></video></div>`;
+        }
+      });
+    }
+    const shadowFeed = document.createElement("div");
+    shadowFeed.innerHTML = `
+      <shreddit-post permalink="/r/outer/comments/1/crosspost/" post-title="Crosspost title">
+        <shreddit-post permalink="/r/original/comments/9/original/" post-title="Original title"><fake-player></fake-player></shreddit-post>
+      </shreddit-post>
+      <shreddit-post promoted permalink="/r/ad/comments/2/"><fake-player></fake-player></shreddit-post>
+      <video id="plainVid"></video>`;
+    lab.append(shadowFeed);
+    const shadowVids = GB.findVideos(shadowFeed.ownerDocument).filter((v) => shadowFeed.contains(v) || shadowFeed.contains(v.getRootNode().host));
+    t("finds videos inside shadow DOM", () => eq(shadowVids.length, 3));
+    t("crosspost: nearest post through shadow DOM is the original post", () => {
+      const v = shadowFeed.querySelector("fake-player").shadowRoot.querySelector("video");
+      eq(GB.closestComposed(v, "shreddit-post[permalink]").getAttribute("post-title"), "Original title");
+      eq(v.closest("shreddit-post"), null); // plain closest() can't see it, which was the bug
+    });
+    t("promoted post inside shadow DOM is still an ad", () => {
+      const v = shadowFeed.querySelectorAll("fake-player")[1].shadowRoot.querySelector("video");
+      eq(GB.videoAdReason(v, "https://reddit.test/r/x", redditRules), "promoted post");
+    });
+
+    // GIF sites: GIF or video?
+    const clip = (o) => Object.assign({ duration: 8, webkitAudioDecodedByteCount: 0 }, o);
+    t("short silent clip is a GIF", () => eq(GB.gifClipIsVideo(clip({}), {}), null));
+    t("clip with sound is a video", () => eq(GB.gifClipIsVideo(clip({ webkitAudioDecodedByteCount: 4096 }), {}), "has sound"));
+    t("long clip is a video", () => eq(GB.gifClipIsVideo(clip({ duration: 75 }), {}), "60 s or longer"));
+    t("rules file can change the length and turn off the sound rule", () => eq([
+      GB.gifClipIsVideo(clip({ duration: 40 }), { minSeconds: 30 }),
+      GB.gifClipIsVideo(clip({ webkitAudioDecodedByteCount: 10 }), { audioMeansVideo: false }),
+    ], ["30 s or longer", null]));
+
+    // Reddit NSFW: page signals and Reddit's reply
+    const feed = (html) => new DOMParser().parseFromString("<body>" + html + "</body>", "text/html");
+    t("page: every post marked NSFW -> NSFW", () =>
+      eq(GB.pageNsfwSignal(feed("<shreddit-post nsfw></shreddit-post>".repeat(4)), {}).nsfw, true));
+    t("page: old Reddit over18 posts -> NSFW", () =>
+      eq(GB.pageNsfwSignal(feed('<div class="thing link over18"></div>'.repeat(3)), {}).nsfw, true));
+    t("page: Reddit's NSFW warning -> NSFW", () =>
+      eq(GB.pageNsfwSignal(feed('<xpromo-nsfw-blocking-container></xpromo-nsfw-blocking-container>'), {}).nsfw, true));
+    t("page: mixed posts never says 'not NSFW', just unknown", () => {
+      const r = GB.pageNsfwSignal(feed("<shreddit-post nsfw></shreddit-post><shreddit-post></shreddit-post><shreddit-post></shreddit-post>"), {});
+      eq([r.nsfw, r.how], [null, "1 of 3 posts marked NSFW"]);
+    });
+    t("page: too few posts to judge", () => eq(GB.pageNsfwSignal(feed("<shreddit-post nsfw></shreddit-post>"), {}).nsfw, null));
+    t("page: selectors from the rules file are used", () =>
+      eq(GB.pageNsfwSignal(feed('<div class="x-gate"></div>'), { nsfwSignals: { gateSelectors: [".x-gate"] } }).nsfw, true));
+    const reply = (body, status, type) => new Response(body, { status, headers: { "content-type": type } });
+    // Async (Response bodies): checked via window.__asyncChecks.
+    window.__asyncChecks = (async () => {
+      const r1 = await GB.readAboutResponse(reply('{"data":{"over18":true}}', 200, "application/json; charset=UTF-8"));
+      const r2 = await GB.readAboutResponse(reply('{"data":{"over18":false}}', 200, "application/json"));
+      const r3 = await GB.readAboutResponse(reply("<html>log in</html>", 200, "text/html"));
+      const r4 = await GB.readAboutResponse(reply("blocked", 403, "text/plain"));
+      return [r1.over18, r2.over18, r3.over18, /web page/.test(r3.detail), r4.detail];
+    })();
 
     // Comic sites
     const comicRules = { domains: ["tube.test"], comics: { multiplier: 0.5, activitySeconds: 30, domains: ["comics.test"] } };

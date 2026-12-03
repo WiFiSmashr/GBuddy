@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Subreddit NSFW check test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; }</style>
+</head>
+<body>
+  <h1>Subreddit NSFW check test</h1>
+  <p>Runs the real content script's subreddit check with Reddit's reply faked. Pick a case with
+     <code>?case=json</code> (Reddit's flag says NSFW), <code>?case=page</code> (lookup returns a login page,
+     but every post is marked NSFW), <code>?case=redirect</code> (lookup lands on the over-18 page) or
+     <code>?case=fail</code> (nothing works: reason must be reported). Serve with test/serve.ps1.</p>
+  <pre id="out">running…</pre>
+  <div id="feed"></div>
+  <script>
+    const testCase = new URLSearchParams(location.search).get("case") || "json";
+    window.msgs = [];
+    let known = null; // what the background has cached
+    if (testCase === "page") document.getElementById("feed").innerHTML = "<shreddit-post nsfw></shreddit-post>".repeat(5);
+    window.chrome = { runtime: { sendMessage: async (m) => {
+      msgs.push(m);
+      if (m.type === "classify") {
+        if (known === true) return { kind: "explicit", rule: "reddit: NSFW r/testsub", subreddit: "testsub", scroll: { multiplier: 0.5, activitySeconds: 30 } };
+        return { kind: "none", rule: "reddit: checking whether r/testsub is NSFW", checkSubreddit: "testsub", redditPlatform: {} };
+      }
+      if (m.type === "subredditNsfw") known = m.over18;
+      if (m.type === "subredditLookup") return { over18: null, detail: "HTTP 403" };
+      return null;
+    } } };
+    // Fake Reddit's about.json reply for each case.
+    window.fetch = async () => {
+      if (testCase === "json") return new Response('{"data":{"over18":true}}', { headers: { "content-type": "application/json" } });
+      if (testCase === "redirect") {
+        const r = new Response("<html>over 18?</html>", { headers: { "content-type": "text/html" } });
+        Object.defineProperty(r, "redirected", { value: true });
+        Object.defineProperty(r, "url", { value: "https://www.reddit.com/over18?dest=x" });
+        return r;
+      }
+      if (testCase === "page") return new Response("<html>log in</html>", { headers: { "content-type": "text/html" } });
+      return new Response("blocked", { status: 403, headers: { "content-type": "text/plain" } });
+    };
+  </script>
+  <script>history.replaceState(null, "", "/r/testsub/" + location.search);</script>
+  <script src="/extension/lib/core.js"></script>
+  <script src="/extension/content.js"></script>
+  <script>
+    (async () => {
+      await new Promise((r) => setTimeout(r, testCase === "fail" ? 6000 : 1500));
+      const nsfw = msgs.find((m) => m.type === "subredditNsfw");
+      const failed = msgs.find((m) => m.type === "subredditCheckFailed");
+      const reclassified = msgs.filter((m) => m.type === "classify").length >= 2;
+      const expect = {
+        json: () => nsfw && nsfw.over18 === true && nsfw.how === "Reddit's over-18 flag" && reclassified,
+        redirect: () => nsfw && nsfw.over18 === true && /over-18 page/.test(nsfw.how),
+        page: () => nsfw && nsfw.over18 === true && /every post/.test(nsfw.how) && !msgs.some((m) => m.type === "subredditLookup"),
+        fail: () => !nsfw && failed && /HTTP 403/.test(failed.detail) && /background lookup/.test(failed.detail) && /page:/.test(failed.detail),
+      }[testCase];
+      const pass = !!expect();
+      document.getElementById("out").textContent =
+        (pass ? "PASS " : "FAIL ") + testCase + " " + JSON.stringify({ nsfw, failed, reclassified });
+      document.title = (pass ? "PASS " : "FAIL ") + testCase;
+    })();
+  </script>
+</body>
+</html>

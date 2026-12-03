@@ -29,7 +29,13 @@
           { endedAt: now - 86400e3, reason: "idle", seconds: 400, xp: 40, videoCount: 1, top: [] },
         ],
         rulesVersion: 1,
+        debug: {
+          session: true, earningHere: true, skip: null, capLeft: 83500, secondsPerXp: 10,
+          earning: { mode: "subreddit scrolling", streakDay: 7, streakMult: 2, eventMult: 1, siteRate: 0.5, mult: 1,
+            xpPerSec: 0.1, capped: false, match: "reddit: NSFW r/examplesub" },
+        },
       };
+      fake.profile.debug = true;
       window.sentMessages = [];
       window.chrome = { runtime: { sendMessage: async (m) => {
         sentMessages.push(m);

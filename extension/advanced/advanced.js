@@ -28,7 +28,8 @@ function renderStats(rec) {
   const cards = [
     stat(GB.formatDuration(rec.seconds), "watch time"),
     rec.videoCount || !comics.length ? stat(rec.videoCount, rec.videoCount === 1 ? "video" : "videos") : null,
-    comics.length ? stat(comics.length, comics.length === 1 ? "comic" : "comics") : null,
+    comicsOnly(comics).length ? stat(comicsOnly(comics).length, comicsOnly(comics).length === 1 ? "comic" : "comics") : null,
+    scrollTime(comics) ? stat(GB.formatDuration(scrollTime(comics)), "scrolling time") : null,
     stat("+" + Math.round(rec.xp).toLocaleString("en-US"), "XP"),
     stat(rec.tags.length, "tags & keywords"),
     rec.videos.length ? stat(replays, "videos with replays") : null,
@@ -36,8 +37,22 @@ function renderStats(rec) {
   $("stats").replaceChildren(...cards.filter(Boolean));
 }
 
-function comicCard(c, i) {
-  const title = (c.title && c.title.trim()) || c.host || "Comic";
+// Scroll items: comics, GIF sites and NSFW subreddits (kind is missing on
+// records saved before GIF sites and subreddits were added: those are comics).
+const KIND = {
+  comic: { icon: "📖", label: "Comic", verb: "read" },
+  gif: { icon: "🎞️", label: "GIF site", verb: "browsed" },
+  reddit: { icon: "👽", label: "Subreddit", verb: "scrolled" },
+  site: { icon: "🌐", label: "Site browsing", verb: "browsed" },
+};
+const kindOf = (c) => KIND[c.kind] || KIND.comic;
+const comicsOnly = (list) => list.filter((c) => (c.kind || "comic") === "comic");
+const scrollTime = (list) => list.reduce((n, c) => n + (c.seconds || 0), 0);
+
+function comicCard(c, i, list) {
+  const k = kindOf(c);
+  const isTopComic = (c.kind || "comic") === "comic" && comicsOnly(list)[0] === c;
+  const title = (c.title && c.title.trim()) || c.host || k.label;
   const link = el("a", { href: c.url, target: "_blank", rel: "noreferrer", title: c.url }, title);
   const started = c.firstAt ? new Date(c.firstAt).toLocaleTimeString() : "";
   const ended = c.lastAt ? new Date(c.lastAt).toLocaleTimeString() : "";
@@ -45,16 +60,22 @@ function comicCard(c, i) {
   const pages = c.pages || [];
   return el(
     "article",
-    { class: "comic" + (i === 0 ? " top" : "") },
-    el("div", { class: "comic-icon" }, "📖"),
+    { class: "comic" + (isTopComic ? " top" : "") },
+    el("div", { class: "comic-icon", title: k.label }, k.icon),
     el(
       "div",
       {},
-      el("h2", {}, el("span", { class: "rank" }, "#" + (i + 1) + " "), link, i === 0 ? el("span", { class: "badge" }, "Read longest") : null),
+      el(
+        "h2",
+        {},
+        el("span", { class: "rank" }, "#" + (i + 1) + " "),
+        link,
+        isTopComic ? el("span", { class: "badge" }, "Read longest") : el("span", { class: "kind" }, k.label)
+      ),
       el(
         "div",
         { class: "meta" },
-        [c.host, "read " + GB.formatDuration(c.seconds), started && ended ? started + " → " + ended : null]
+        [c.host, k.verb + " " + GB.formatDuration(c.seconds), started && ended ? started + " → " + ended : null]
           .filter(Boolean)
           .join(" · ")
       ),
@@ -207,7 +228,7 @@ async function main() {
   renderStats(rec);
   const comics = rec.comics || [];
   $("videos").replaceChildren(...rec.videos.map(videoCard));
-  $("comics").replaceChildren(...comics.map(comicCard));
+  $("comics").replaceChildren(...comics.map((c, i) => comicCard(c, i, comics)));
   renderTags(rec);
   // Only show tabs that have something in them.
   document.querySelector("[data-tab=videos]").hidden = !rec.videos.length;

@@ -71,6 +71,14 @@
       <ol id="topTerms"></ol>
     </section>
 
+    <section class="card debug" id="debugBox" hidden>
+      <h3>Debug · XP rate right now</h3>
+      <div class="debug-rate" id="dbgRate"></div>
+      <div class="small" id="dbgWhat"></div>
+      <table class="debug-table small" id="dbgTable"></table>
+      <div class="muted small" id="dbgNote"></div>
+    </section>
+
     <section class="card">
       <h3>This page</h3>
       <div id="pageStatus"></div>
@@ -93,6 +101,12 @@
         </label>
         <p class="muted small">Top 3 videos in each report, plus an Advanced stats page per session.
           Stores video links, timestamps and screenshots on this device. You'll be asked to accept first.</p>
+      </div>
+      <div class="settings-block">
+        <label class="switch-row">
+          <input type="checkbox" id="debugToggle">
+          <span><b>Debug</b> <span class="muted small">show the XP rate you're earning right now</span></span>
+        </label>
       </div>
       <div class="settings-block">
         <div class="small"><b>Fix detection</b> for <span id="ovHost" class="muted">this page</span></div>

@@ -22,6 +22,8 @@ function render(v) {
   $("app").hidden = !v.profile.ageConfirmed || disclaimerOpen;
   if (!v.profile.ageConfirmed) return;
 
+  $("debugToggle").checked = !!v.profile.debug;
+  renderDebug(v.debug);
   $("advToggle").checked = !!v.profile.advancedStats;
   $("advState").textContent = v.profile.advancedStats ? "on" : "off";
 
@@ -63,15 +65,18 @@ function render(v) {
     status.className = "status-none";
     $("pageRule").textContent = "";
   } else {
+    const rate = (pg.multiplier || 0.5) + "x while you keep scrolling (every " + (pg.activitySeconds || 30) + " s)";
     const labels = {
-      explicit: "✅ Explicit: playing video counts",
+      explicit: "✅ Explicit: videos count fully; browsing counts at " + rate,
       post: "🔎 Mixed platform: counts per post",
       comic:
-        "📖 Comic site: counts at " + (pg.multiplier || 0.5) + "x while you keep scrolling (every " +
-        (pg.activitySeconds || 30) + " s)",
+        (pg.scrollKind === "gif" ? "🎞️ GIF site: videos count fully; GIFs and browsing at " : "📖 Comic site: counts at ") + rate,
       none: "⛔ Not explicit: never counts",
     };
-    status.textContent = labels[pg.kind];
+    status.textContent =
+      pg.kind === "explicit" && pg.subreddit
+        ? "✅ NSFW subreddit: videos count fully; browsing counts at " + rate
+        : labels[pg.kind];
     status.className = "status-" + pg.kind;
     $("pageRule").textContent =
       "Rule: " + pg.rule + (pg.lastMatch ? " · last counted: " + pg.lastMatch : "");
@@ -98,6 +103,53 @@ function render(v) {
   $("today").textContent = GB.formatDuration(v.today.seconds) + ", " + fmtXp(v.today.xp) + " XP";
   $("rulesVersion").textContent = v.rulesVersion;
   if (document.activeElement !== $("nameInput")) $("nameInput").value = v.profile.displayName;
+}
+
+// Debug panel: what the current second is worth and why.
+function renderDebug(d) {
+  $("debugBox").hidden = !d;
+  if (!d) return;
+  const x = (n) => "×" + (Math.round(n * 100) / 100);
+  const rate = $("dbgRate");
+  const rows = [];
+  const e = d.earning;
+  if (e) {
+    const perMin = e.xpPerSec * 60;
+    rate.className = "debug-rate";
+    rate.textContent = e.capped
+      ? "0 XP/s (daily cap reached)"
+      : (Math.round(e.xpPerSec * 1000) / 1000) + " XP/s · " + (Math.round(perMin * 10) / 10) + " XP/min";
+    $("dbgWhat").textContent =
+      "Earning from: " + e.mode + (d.earningHere ? "" : " (in another tab)") + " · " + e.match;
+    rows.push(["Base rate", "1 XP / " + d.secondsPerXp + " s = " + 1 / d.secondsPerXp + " XP/s"]);
+    rows.push(["Streak (day " + e.streakDay + ")", x(e.streakMult)]);
+    rows.push(["Event", x(e.eventMult)]);
+    rows.push(["Bonuses add up to", x(e.streakMult + e.eventMult - 1)]);
+    rows.push(["Content rate (" + (e.siteRate < 1 ? "scrolling / GIF" : "video") + ")", x(e.siteRate)]);
+    rows.push(["Total multiplier", x(e.mult), "total"]);
+  } else {
+    rate.className = "debug-rate off";
+    rate.textContent = "0 XP/s: not earning";
+    $("dbgWhat").textContent = !d.session
+      ? "No session running: press Start Goon Sesh."
+      : d.skip
+      ? "Last attempt on this tab was refused: " + d.skip
+      : "Nothing is counting on this tab: no real video playing, or no scroll in the last 30 s, or the page doesn't count.";
+  }
+  rows.push(["Daily cap left", GB.formatDuration(d.capLeft)]);
+  $("dbgTable").replaceChildren(
+    ...rows.map(([k, val, cls]) => {
+      const tr = document.createElement("tr");
+      if (cls) tr.className = cls;
+      const a = document.createElement("td");
+      a.textContent = k;
+      const b = document.createElement("td");
+      b.textContent = val;
+      tr.append(a, b);
+      return tr;
+    })
+  );
+  $("dbgNote").textContent = "Updates every second. Rate = base × (1 + streak bonus + event bonus) × content rate.";
 }
 
 function summaryItem(sm) {
@@ -261,6 +313,7 @@ $("advToggle").onchange = (e) => {
     e.target.checked = true;
   }
 };
+$("debugToggle").onchange = (e) => act({ type: "setDebug", on: e.target.checked });
 $("advAcceptBox").onchange = (e) => ($("advAccept").disabled = !e.target.checked);
 $("advCancel").onclick = () => {
   disclaimerOpen = false;

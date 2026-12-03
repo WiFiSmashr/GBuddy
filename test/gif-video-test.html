@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GIF vs video test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; }</style>
+</head>
+<body>
+  <h1>GIF vs video test</h1>
+  <p>Runs the real content script on a fake GIF site (<code>?where=site</code>) or a GIF-site player embedded in a
+     subreddit (<code>?where=embed</code>), playing a GIF (<code>&amp;clip=gif</code>) or a video
+     (<code>&amp;clip=video</code>). GIFs must give scroll-rate ticks on the site and nothing from an embed;
+     videos must give full-rate video ticks. Serve with test/serve.ps1. Takes ~4 s.</p>
+  <pre id="out">running…</pre>
+  <video id="v" muted playsinline style="width:320px;height:180px;display:block;background:#000"></video>
+  <script>
+    const qs = new URLSearchParams(location.search);
+    const where = qs.get("where") || "site";
+    const clip = qs.get("clip") || "gif";
+    // The test clip is a live canvas stream (no sound, endless), so "video" is made by
+    // lowering the length rule to 1 s and "gif" by switching the length rule off.
+    const videoRule = clip === "video" ? { audioMeansVideo: true, minSeconds: 1 } : { audioMeansVideo: true, minSeconds: 0 };
+    window.ticks = [];
+    window.chrome = { runtime: { sendMessage: async (m) => {
+      if (m.type === "classify") {
+        return where === "embed"
+          ? { kind: "gifEmbed", rule: "GIF site embed", videoRule, ads: { hosts: [] }, tagLabels: [], siteTagSelectors: {} }
+          : { kind: "comic", scrollKind: "gif", rule: "GIF site test", multiplier: 0.5, activitySeconds: 30, videoRule,
+              ads: { hosts: [] }, tagLabels: [], siteTagSelectors: {} };
+      }
+      if (m.type === "tick") ticks.push(m);
+      return null;
+    } } };
+    const c = document.createElement("canvas"); c.width = 160; c.height = 90;
+    const ctx = c.getContext("2d"); let n = 0;
+    setInterval(() => { ctx.fillStyle = `hsl(${(n += 7) % 360},60%,50%)`; ctx.fillRect(0, 0, 160, 90); }, 50);
+    const v = document.getElementById("v");
+    v.srcObject = c.captureStream(20);
+    v.play();
+  </script>
+  <script src="../extension/lib/core.js"></script>
+  <script src="../extension/content.js"></script>
+  <script>
+    (async () => {
+      await new Promise((r) => setTimeout(r, 3500));
+      const video = ticks.filter((t) => t.gifVideo).length;
+      const scroll = ticks.filter((t) => t.scroll).length;
+      // Before the video is confirmed playing (first second), the page may count as browsing;
+      // once the video counts, no more scroll ticks.
+      const firstVideo = ticks.findIndex((t) => t.gifVideo);
+      const scrollAfterVideo = firstVideo < 0 ? 0 : ticks.slice(firstVideo).filter((t) => t.scroll).length;
+      const expect = {
+        "site/gif": video === 0 && scroll >= 2,
+        "site/video": video >= 2 && scrollAfterVideo === 0,
+        "embed/gif": video === 0 && scroll === 0,
+        "embed/video": video >= 2 && scroll === 0,
+      }[where + "/" + clip];
+      const res = { where, clip, videoTicks: video, scrollTicks: scroll, match: (ticks[0] || {}).match };
+      document.getElementById("out").textContent = (expect ? "PASS " : "FAIL ") + JSON.stringify(res);
+      document.title = (expect ? "PASS " : "FAIL ") + where + "/" + clip;
+    })();
+  </script>
+</body>
+</html>

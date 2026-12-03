@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>NSFW subreddit flow test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; } #tall { height: 4000px; }</style>
+</head>
+<body>
+  <h1>NSFW subreddit flow test</h1>
+  <p>Runs the real content script on a fake NSFW subreddit feed: a post's video plays for 3 s (full-rate video ticks
+     keyed by the post), then the video pauses and the user scrolls (scroll-rate ticks keyed by the subreddit).
+     Serve with test/serve.ps1. Takes ~8 s.</p>
+  <pre id="out">running…</pre>
+  <shreddit-post permalink="/r/testsub/comments/abc/post_title/" post-title="Example post title">
+    <video id="v" muted playsinline style="width:320px;height:180px;display:block;background:#000"></video>
+  </shreddit-post>
+  <div id="tall"></div>
+  <script>
+    window.ticks = [];
+    // ?site=1: the same flow on a listed adult site instead of a subreddit.
+    const listedSite = new URLSearchParams(location.search).has("site");
+    window.chrome = { runtime: { sendMessage: async (m) => {
+      if (m.type === "classify") return listedSite
+        ? { kind: "explicit", rule: "listed domain test", scrollKind: "site",
+            scroll: { multiplier: 0.5, activitySeconds: 30 }, tagLabels: [], siteTagSelectors: {}, ads: { hosts: [] } }
+        : { kind: "explicit", rule: "reddit: NSFW r/testsub", subreddit: "testsub", scrollKind: "reddit",
+        scroll: { multiplier: 0.5, activitySeconds: 30 }, tagLabels: [], siteTagSelectors: {}, ads: { hosts: [], containerSelectors: ["shreddit-post[promoted]"] } };
+      if (m.type === "tick") ticks.push(m);
+      return null;
+    } } };
+    const c = document.createElement("canvas"); c.width = 160; c.height = 90;
+    const ctx = c.getContext("2d"); let n = 0;
+    setInterval(() => { ctx.fillStyle = `hsl(${(n += 7) % 360},60%,50%)`; ctx.fillRect(0, 0, 160, 90); }, 50);
+    const v = document.getElementById("v");
+    v.srcObject = c.captureStream(20);
+    v.play();
+  </script>
+  <script src="../extension/lib/core.js"></script>
+  <script src="../extension/content.js"></script>
+  <script>
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    (async () => {
+      await sleep(3500);
+      const videoTicks = ticks.filter((t) => !t.scroll);
+      v.pause();
+      window.scrollTo(0, 1500);
+      document.dispatchEvent(new Event("scroll")); // hidden test panes don't fire scroll events themselves
+      ticks.length = 0;
+      await sleep(3000);
+      const scrollTicks = ticks.filter((t) => t.scroll);
+      const leaked = ticks.filter((t) => !t.scroll).length;
+      const v0 = videoTicks[0] || {}, s0 = scrollTicks[0] || {};
+      const res = {
+        videoTicks: videoTicks.length, videoTitle: v0.title, videoUrl: v0.url, videoTags: v0.tags,
+        scrollTicks: scrollTicks.length, scrollKey: s0.videoKey, scrollKind: s0.scrollKind, videoTicksWhilePaused: leaked,
+      };
+      const pass = listedSite
+        ? videoTicks.length >= 2 && !videoTicks.some((t) => t.scroll) && scrollTicks.length >= 2
+          && s0.scrollKind === "site" && /^comic:localhost\//.test(s0.videoKey || "") && leaked === 0
+        : videoTicks.length >= 2 && !videoTicks.some((t) => t.scroll) && /\/r\/testsub\/comments\/abc\//.test(v0.url || "")
+          && v0.title === "Example post title" && scrollTicks.length >= 2 && s0.videoKey === "reddit:r/testsub" && leaked === 0;
+      document.getElementById("out").textContent = (pass ? "PASS " : "FAIL ") + JSON.stringify(res);
+      document.title = pass ? "PASS" : "FAIL";
+    })();
+  </script>
+</body>
+</html>

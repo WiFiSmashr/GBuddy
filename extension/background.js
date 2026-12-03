@@ -5,7 +5,7 @@ importScripts("lib/core.js");
 const GB = globalThis.GB;
 
 const DEFAULT_STATE = {
-  profile: { xp: 0, displayName: "", ageConfirmed: false, advancedStats: false },
+  profile: { xp: 0, displayName: "", ageConfirmed: false, advancedStats: false, debug: false },
   days: {}, // "YYYY-MM-DD" (UTC) -> { seconds, xp }
   session: null,
   summaries: [], // last 10
@@ -98,8 +98,28 @@ async function classifyTab(url, isTop, frameUrl) {
   if (!isTop && frameUrl) {
     const adReason = GB.frameAdReason(frameUrl, url, r);
     if (adReason) return { kind: "none", rule: "ad: " + adReason, adFrame: true, adReason };
+    // A GIF/comic site player embedded in another page: never video credit,
+    // the page's scroll credit covers it.
+    const embed = GB.scrollEmbedKind(frameUrl, url, r);
+    if (embed === "gif") {
+      // GIF site player embedded in a page: its real videos count fully (if the
+      // page itself counts); its GIFs are covered by the page's scroll credit.
+      return {
+        kind: "gifEmbed",
+        rule: "GIF site embed: videos count fully, GIFs as scrolling",
+        videoRule: (r.gifs && r.gifs.videoRule) || {},
+        ads: r.ads || {},
+        advanced: !!state.profile.advancedStats,
+        tagLabels: r.tagLabels || [],
+        siteTagSelectors: r.siteTagSelectors || {},
+      };
+    }
+    if (embed) return { kind: "none", rule: embed + " embed (counts as scrolling, not video)" };
   }
-  const c = GB.classifyUrl(url, r, state.overrides);
+  const c = GB.classifyUrl(url, r, state.overrides, {
+    nsfwSubs: await nsfwSubMap(),
+    subCheckFail: Object.fromEntries(subCheckFail),
+  });
   const out = {
     kind: c.kind,
     rule: c.rule,
@@ -111,6 +131,17 @@ async function classifyTab(url, isTop, frameUrl) {
   if (c.kind === "comic") {
     out.multiplier = c.multiplier;
     out.activitySeconds = c.activitySeconds;
+    out.scrollKind = c.scrollKind;
+    if (c.scrollKind === "gif") out.videoRule = (r.gifs && r.gifs.videoRule) || {};
+  }
+  if (c.scroll) {
+    out.scroll = c.scroll;
+    out.scrollKind = c.scrollKind;
+  }
+  if (c.subreddit) out.subreddit = c.subreddit;
+  if (c.checkSubreddit) {
+    out.checkSubreddit = c.checkSubreddit;
+    out.redditPlatform = (r.platforms && r.platforms.reddit) || {};
   }
   if (c.kind === "post") {
     if (!isTop) return { kind: "none", rule: c.rule };
@@ -118,6 +149,47 @@ async function classifyTab(url, isTop, frameUrl) {
     out.platform = r.platforms[c.platform];
   }
   return out;
+}
+
+// ---------- NSFW subreddit cache ----------
+// subreddit -> { over18, at }. Filled from Reddit's own over-18 flag (the
+// content script reads it). Re-checked after a week. Holds only subreddit
+// names and the flag; stored on this device only.
+const NSFW_TTL_MS = 7 * 24 * 3600 * 1000;
+let nsfwSubs = null;
+const subCheckFail = new Map(); // sub -> why the last check couldn't decide (shown in the popup)
+
+async function nsfwSubMap() {
+  if (!nsfwSubs) nsfwSubs = (await chrome.storage.local.get("nsfwSubs")).nsfwSubs || {};
+  const out = {};
+  const now = Date.now();
+  // Answers come only from the extension's own checks and last a week.
+  for (const [sub, v] of Object.entries(nsfwSubs)) if (now - v.at < NSFW_TTL_MS) out[sub] = v.over18;
+  return out;
+}
+
+const validSub = (sub) => /^[a-z0-9_]{2,32}$/.test(sub);
+
+async function setSubredditNsfw(sub, over18, how) {
+  await nsfwSubMap();
+  sub = String(sub || "").toLowerCase();
+  if (!validSub(sub) || typeof over18 !== "boolean") return;
+  nsfwSubs[sub] = { over18, at: Date.now(), how: String(how || "").slice(0, 120) };
+  subCheckFail.delete(sub);
+  await chrome.storage.local.set({ nsfwSubs });
+}
+
+// Fallback lookup from the background worker (the extension's own request to
+// Reddit). Returns { over18: true|false|null, detail }.
+async function lookupSubreddit(sub) {
+  sub = String(sub || "").toLowerCase();
+  if (!validSub(sub)) return { over18: null, detail: "bad name" };
+  try {
+    const res = await fetch("https://www.reddit.com/r/" + sub + "/about.json", { credentials: "include" });
+    return await GB.readAboutResponse(res);
+  } catch (e) {
+    return { over18: null, detail: "request failed" };
+  }
 }
 
 // ---------- sessions ----------
@@ -212,7 +284,8 @@ async function storeAdvanced(summary, s) {
     tags: GB.tagStats(all), // tags from videos and comics together
   };
   await chrome.storage.local.set({ [ADV_PREFIX + summary.id]: record });
-  const top = comics[0];
+  // "Top comic" is the comic read longest (GIF sites and subreddits excluded).
+  const top = comics.find((c) => (c.kind || "comic") === "comic");
   return {
     top: GB.topVideos(byKey, 3).map((v) => ({
       title: v.title,
@@ -233,7 +306,7 @@ function ensureAdv() {
 
 // Advanced stats for one counted second on a comic page: time, how far down
 // the page the user got, first/last seen.
-function recordComic(msg, tab, key, title, seconds) {
+function recordComic(msg, tab, key, title, seconds, kind) {
   ensureAdv();
   let c = adv.comics[key];
   if (!c) {
@@ -242,7 +315,7 @@ function recordComic(msg, tab, key, title, seconds) {
     try {
       host = new URL(url).hostname.replace(/^www\./, "");
     } catch (e) {}
-    c = adv.comics[key] = { url, host, title: "", seconds: 0, maxDepth: 0, pages: [], firstAt: Date.now() };
+    c = adv.comics[key] = { url, host, kind: kind || "comic", title: "", seconds: 0, maxDepth: 0, pages: [], firstAt: Date.now() };
   }
   if (title) c.title = String(title).replace(/\s+/g, " ").trim().slice(0, 200);
   c.seconds += seconds;
@@ -334,7 +407,18 @@ async function isDisplayed(tab) {
   }
 }
 
+// Debug panel data: the last credited second, and per tab the last reason a
+// tick from that tab was refused. Memory only, never stored.
+let lastEarn = null;
+const tabSkip = new Map(); // tabId -> { at, why }
+
 async function handleTick(msg, sender) {
+  const res = await creditTick(msg, sender);
+  if (sender.tab && res && !res.counted) tabSkip.set(sender.tab.id, { at: Date.now(), why: res.why });
+  return res;
+}
+
+async function creditTick(msg, sender) {
   await load();
   const s = state.session;
   if (!s) return { counted: false, why: "no session" };
@@ -343,15 +427,27 @@ async function handleTick(msg, sender) {
 
   // Re-check the page in the background for URL-based rules, and never count
   // a video from an ad frame, whatever the content script says.
+  let gifEmbed = false;
   if (sender.frameId !== 0 && sender.url) {
     const adReason = GB.frameAdReason(sender.url, tab.url, await loadRules());
     if (adReason) {
       tabAd.set(tab.id, { at: Date.now(), reason: adReason });
       return { counted: false, why: "ad: " + adReason };
     }
+    const embed = GB.scrollEmbedKind(sender.url, tab.url, rules);
+    // A GIF site embed only ever sends its real videos; anything else from an embed is refused.
+    if (embed && !(embed === "gif" && msg.gifVideo === true)) return { counted: false, why: "embed counts as scrolling" };
+    if (embed) gifEmbed = true;
   }
   const c = await classifyTab(tab.url, true);
   if (c.kind === "none") return { counted: false, why: c.rule };
+  // A real video on a GIF site (or in its embedded player) earns the full video rate.
+  const gifVideo = msg.gifVideo === true && (gifEmbed || (c.kind === "comic" && c.scrollKind === "gif"));
+  // Scroll credit only where the page allows it (comic/GIF sites, NSFW subreddits).
+  const isScroll = !gifVideo && (c.kind === "comic" || (msg.scroll === true && !!c.scroll));
+  if (msg.scroll === true && !isScroll) return { counted: false, why: "scrolling doesn't count here" };
+  const scrollKind = isScroll ? c.scrollKind || "comic" : null;
+  const scrollRate = isScroll ? (c.scroll ? c.scroll.multiplier : c.multiplier) : 1;
 
   // Wall-clock credit: never more than 1 s per real second, across all tabs.
   const now = Date.now();
@@ -362,10 +458,31 @@ async function handleTick(msg, sender) {
   const today = GB.dayKey(now);
   const day = state.days[today] || (state.days[today] = { seconds: 0, xp: 0 });
   const streakDay = GB.streakDayFor(state.days, today);
-  const isComic = c.kind === "comic";
-  // Comic sites earn their rate (0.5) times whatever the streak/event bonus gives.
-  const mult = GB.combinedMultiplier(streakDay, GB.eventMultiplierFor(tab.url, rules, today), isComic ? c.multiplier : 1);
+  // Scroll credit (comic/GIF sites, scrolling a NSFW subreddit) earns its rate
+  // (0.5) times whatever the streak/event bonus gives. Videos earn the full rate.
+  const eventMult = GB.eventMultiplierFor(tab.url, rules, today);
+  const mult = GB.combinedMultiplier(streakDay, eventMult, scrollRate);
+  const capped = day.seconds >= GB.DAILY_BASE_CAP_SECONDS;
   const got = GB.creditXp(credit, day.seconds, mult);
+
+  // For the Debug panel: exactly how this second was valued.
+  lastEarn = {
+    at: now,
+    tabId: tab.id,
+    mode: gifVideo
+      ? "GIF-site video"
+      : isScroll
+      ? { reddit: "subreddit", site: "site", gif: "GIF site", comic: "comic" }[scrollKind] + " browsing"
+      : "video",
+    streakDay,
+    streakMult: GB.STREAK_MULTIPLIERS[Math.min(7, Math.max(1, streakDay))],
+    eventMult,
+    siteRate: scrollRate,
+    mult,
+    xpPerSec: capped ? 0 : mult / GB.SECONDS_PER_XP,
+    capped,
+    match: msg.match || c.rule,
+  };
 
   day.seconds += got.seconds;
   day.xp += got.xp;
@@ -377,12 +494,18 @@ async function handleTick(msg, sender) {
   const meta = tabMeta.get(tab.id) || {};
   const isTopFrame = sender.frameId === 0;
   const videoKey = msg.videoKey || "tab" + tab.id;
-  const title = isTopFrame ? msg.title : meta.title;
-  if (isComic) {
-    addComic(s, videoKey, title, msg.tags);
-    if (state.profile.advancedStats) recordComic(msg, tab, videoKey, title, got.seconds || credit);
+  // Embedded GIF-site players know their own clip's title and tags; other
+  // frames use the page's.
+  const ownMeta = isTopFrame || gifEmbed;
+  const title = ownMeta ? msg.title : meta.title;
+  if (isScroll) {
+    // Only comics count toward the 📖 comic count; GIF sites and subreddits
+    // earn time and XP (and show in advanced stats) without an item count.
+    if (scrollKind === "comic") addComic(s, videoKey, title, msg.tags);
+    else addTerms(s, s.comics || (s.comics = {}), videoKey, scrollKind === "reddit" ? null : title, msg.tags);
+    if (state.profile.advancedStats) recordComic(msg, tab, videoKey, title, got.seconds || credit, scrollKind);
   } else {
-    addVideo(s, videoKey, title, isTopFrame ? msg.tags : meta.tags);
+    addVideo(s, videoKey, title, ownMeta ? msg.tags : meta.tags);
     if (state.profile.advancedStats) recordAdvanced(msg, tab, videoKey, title, got.seconds || credit);
   }
   tabMatch.set(tab.id, msg.match || c.rule);
@@ -423,8 +546,10 @@ async function popupState() {
       pageKey: GB.normalizePageKey(tab.url),
       kind: c.kind,
       rule: c.rule,
-      multiplier: c.multiplier,
-      activitySeconds: c.activitySeconds,
+      multiplier: c.scroll ? c.scroll.multiplier : c.multiplier,
+      activitySeconds: c.scroll ? c.scroll.activitySeconds : c.activitySeconds,
+      scrollKind: c.scrollKind || null,
+      subreddit: c.subreddit || null,
       lastMatch: tabMatch.get(tab.id) || null,
       // An ad skipped in the last 6 s on this tab.
       adSkip: (() => {
@@ -436,7 +561,25 @@ async function popupState() {
     };
   }
   const s = state.session;
+  // Debug panel: what this second is worth right now. "Earning" means a second
+  // was credited in the last 2.5 s (ticks come about once a second).
+  let debug = null;
+  if (state.profile.debug) {
+    const now = Date.now();
+    const skip = tab && tabSkip.get(tab.id);
+    const dayNow = state.days[today] || { seconds: 0 };
+    debug = {
+      session: !!s,
+      earning: lastEarn && now - lastEarn.at < 2500 ? lastEarn : null,
+      earningHere: !!(lastEarn && tab && lastEarn.tabId === tab.id),
+      lastEarn,
+      skip: skip && now - skip.at < 3000 ? skip.why : null,
+      capLeft: Math.max(0, GB.DAILY_BASE_CAP_SECONDS - dayNow.seconds),
+      secondsPerXp: GB.SECONDS_PER_XP,
+    };
+  }
   return {
+    debug,
     profile: state.profile,
     progress: GB.levelProgress(state.profile.xp),
     today: state.days[today] || { seconds: 0, xp: 0 },
@@ -472,6 +615,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     switch (msg.type) {
       case "classify":
         return classifyTab(sender.tab ? sender.tab.url : sender.url, msg.isTop, msg.isTop ? null : sender.url);
+      case "subredditNsfw":
+        await setSubredditNsfw(msg.sub, msg.over18, msg.how);
+        return true;
+      case "subredditLookup":
+        return lookupSubreddit(msg.sub);
+      case "subredditCheckFailed": {
+        const sub = String(msg.sub || "").toLowerCase();
+        if (validSub(sub)) subCheckFail.set(sub, String(msg.detail || "unknown").slice(0, 200));
+        return true;
+      }
       case "adSeen":
         if (sender.tab) tabAd.set(sender.tab.id, { at: Date.now(), reason: String(msg.reason || "ad") });
         return true;
@@ -492,6 +645,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (msg.on) state.profile.advancedAcceptedAt = Date.now();
         // Turning it off deletes every bit of advanced data right away.
         else await deleteAllAdvanced();
+        await save(true);
+        return popupState();
+      case "setDebug":
+        await load();
+        state.profile.debug = !!msg.on;
         await save(true);
         return popupState();
       case "openAdvanced":

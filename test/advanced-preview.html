@@ -41,7 +41,11 @@
           pages: ["https://example-comics.com/comics/example_comic", "https://example-comics.com/comics/example_comic/2"] },
         { title: "Short comic", host: "example-comics.com", url: "https://example-comics.com/comics/short",
           seconds: 95, maxDepth: 0.3, firstAt: Date.now() - 2e6, lastAt: Date.now() - 1.9e6, terms: [], pages: ["https://example-comics.com/comics/short"] },
-      ];
+        { kind: "reddit", title: "r/examplesub", host: "reddit.com", url: "https://www.reddit.com/r/examplesub/",
+          seconds: 1200, maxDepth: 0.6, firstAt: Date.now() - 3.4e6, lastAt: Date.now() - 2e6, terms: [], pages: [] },
+        { kind: "gif", title: "Example GIF", host: "example-gifs.com", url: "https://example-gifs.com/watch/x",
+          seconds: 300, maxDepth: 0.2, firstAt: Date.now() - 2e6, lastAt: Date.now() - 1.7e6, terms: ["tag one"], pages: [] },
+      ].sort((a, b) => b.seconds - a.seconds);
       const noVideos = new URLSearchParams(location.search).has("comicsOnly");
       if (noVideos) vids.length = 0;
       const byKey = Object.fromEntries([...vids, ...comics].map((v, i) => [i, v]));

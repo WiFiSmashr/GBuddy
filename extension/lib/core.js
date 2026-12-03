@@ -160,12 +160,34 @@
 
   // Classify a page from its URL alone.
   // Returns { kind: "explicit" | "post" | "comic" | "none", rule, platform? }
-  //  - explicit: every playing video on the page counts
+  //  - explicit: a playing video counts at the full rate; otherwise browsing
+  //    counts at the scroll rate (0.5x) while the user scrolls (`scroll`)
   //  - post: a platform whose videos count per post (content script decides)
   //  - comic: comic site; time counts (at a reduced rate) while the user scrolls
   //  - none: never counts
   // `overrides` = { pages: {pageKey: bool}, sites: {host: bool} }
-  function classifyUrl(url, rules, overrides) {
+  // Scroll credit settings (comic sites, GIF sites, NSFW subreddits all share
+  // them): rate and how recently the user must have scrolled.
+  function scrollSettings(rules) {
+    const c = rules.comics || {};
+    return { multiplier: c.multiplier || 0.5, activitySeconds: c.activitySeconds || 30 };
+  }
+
+  // Sites where time counts only while scrolling ("scroll sites"): comic sites
+  // and GIF-only sites. Returns { domain, scrollKind } or null.
+  function scrollSiteFor(host, rules) {
+    for (const [key, scrollKind] of [["comics", "comic"], ["gifs", "gif"]]) {
+      for (const d of (rules[key] && rules[key].domains) || []) {
+        if (hostMatches(host, d)) return { domain: d, scrollKind };
+      }
+    }
+    return null;
+  }
+
+  // `extra.nsfwSubs`: { subreddit: true|false } learned from Reddit's own
+  // over-18 flag (see the content script). Unknown subreddits come back with
+  // `checkSubreddit` so the content script can look it up.
+  function classifyUrl(url, rules, overrides, extra) {
     let u;
     try {
       u = new URL(url);
@@ -175,29 +197,33 @@
     if (!/^https?:$/.test(u.protocol)) return { kind: "none", rule: "not a web page" };
     const host = u.hostname.toLowerCase();
     overrides = overrides || {};
+    const nsfwSubs = (extra && extra.nsfwSubs) || {};
 
     const pageKey = normalizePageKey(url);
     const pageOv = overrides.pages && overrides.pages[pageKey];
-    if (pageOv === true) return { kind: "explicit", rule: "you marked this page explicit" };
+    // Every explicit page: browsing earns scroll credit (0.5x while scrolling),
+    // and a playing video earns the full rate.
+    const explicit = (rule) => ({ kind: "explicit", rule, scrollKind: "site", scroll: scrollSettings(rules) });
+    if (pageOv === true) return explicit("you marked this page explicit");
     if (pageOv === false) return { kind: "none", rule: "you marked this page not explicit" };
     const siteOv = overrides.sites && overrides.sites[host];
-    if (siteOv === true) return { kind: "explicit", rule: "you marked this site explicit" };
+    if (siteOv === true) return explicit("you marked this site explicit");
     if (siteOv === false) return { kind: "none", rule: "you marked this site not explicit" };
 
-    const comics = rules.comics || {};
-    for (const d of comics.domains || []) {
-      if (hostMatches(host, d)) {
-        return {
-          kind: "comic",
-          rule: "comic site " + d,
-          multiplier: comics.multiplier || 0.5,
-          activitySeconds: comics.activitySeconds || 30,
-        };
-      }
+    const ss = scrollSiteFor(host, rules);
+    if (ss) {
+      const s = scrollSettings(rules);
+      return {
+        kind: "comic", // scroll-only: no video needed, counts while scrolling
+        scrollKind: ss.scrollKind,
+        rule: (ss.scrollKind === "gif" ? "GIF site " : "comic site ") + ss.domain,
+        multiplier: s.multiplier,
+        activitySeconds: s.activitySeconds,
+      };
     }
 
     for (const d of flattenDomains(rules.domains)) {
-      if (hostMatches(host, d)) return { kind: "explicit", rule: "listed domain " + d };
+      if (hostMatches(host, d)) return explicit("listed domain " + d);
     }
 
     const platforms = rules.platforms || {};
@@ -210,14 +236,92 @@
         if (!m) return { kind: "none", rule: name + ": not inside a subreddit" };
         const sub = m[1].toLowerCase();
         const listed = (p.subreddits || []).map((s) => s.toLowerCase().replace(/^r\//, ""));
-        if (listed.includes(sub)) return { kind: "explicit", rule: name + ": listed r/" + sub };
-        return { kind: "none", rule: name + ": r/" + sub + " not listed" };
+        // NSFW subreddit: videos count fully, scrolling counts like a comic site.
+        const nsfw = (why) =>
+          Object.assign(
+            { kind: "explicit", rule: name + ": " + why, subreddit: sub, scrollKind: "reddit" },
+            { scroll: scrollSettings(rules) }
+          );
+        if (listed.includes(sub)) return nsfw("listed r/" + sub);
+        if (nsfwSubs[sub] === true) return nsfw("NSFW r/" + sub);
+        if (nsfwSubs[sub] === false) return { kind: "none", rule: name + ": r/" + sub + " isn't NSFW", subName: sub };
+        if (p.autoDetectNsfw === false) return { kind: "none", rule: name + ": r/" + sub + " not listed", subName: sub };
+        const failed = extra && extra.subCheckFail && extra.subCheckFail[sub];
+        return {
+          kind: "none",
+          rule: failed
+            ? name + ": couldn't confirm r/" + sub + " is NSFW (" + failed + ")"
+            : name + ": checking whether r/" + sub + " is NSFW",
+          checkSubreddit: sub,
+          subName: sub,
+        };
       }
       if (p.match === "post") {
         return { kind: "post", rule: name + ": post tags", platform: name };
       }
     }
     return { kind: "none", rule: "not on the list" };
+  }
+
+  // ---------- Reddit: NSFW signals on the page itself ----------
+  // A second way to tell a subreddit is NSFW, used when Reddit's about.json
+  // lookup fails. Only ever answers "yes" (never "no"), so a wrong selector
+  // can't stop a real NSFW subreddit from counting. Selectors can be changed
+  // in the rules file (platforms.reddit.nsfwSignals) without a code change.
+  const DEFAULT_NSFW_SIGNALS = {
+    // Anything here on the page means the subreddit is NSFW.
+    gateSelectors: [
+      "meta[name='rating'][content='adult' i]",
+      "meta[name='rating'][content^='RTA' i]",
+      "[bundlename*='nsfw_blocking' i]",
+      "xpromo-nsfw-blocking-container",
+      "xpromo-nsfw-blocking-modal",
+    ],
+    // Posts on the page, and which of them are marked NSFW (new and old Reddit).
+    postSelectors: ["shreddit-post", ".thing.link"],
+    nsfwPostSelectors: [
+      "shreddit-post[nsfw]",
+      "shreddit-post[is-nsfw]",
+      "shreddit-post[data-nsfw='true']",
+      ".thing.over18",
+      ".thing[data-nsfw='true']",
+    ],
+    minPosts: 3,
+  };
+
+  function pageNsfwSignal(doc, platform) {
+    const s = Object.assign({}, DEFAULT_NSFW_SIGNALS, (platform && platform.nsfwSignals) || {});
+    const q = (sels) => {
+      try {
+        return sels.length ? doc.querySelectorAll(sels.join(",")) : [];
+      } catch (e) {
+        return [];
+      }
+    };
+    if (q(s.gateSelectors).length) return { nsfw: true, how: "Reddit's NSFW warning on the page" };
+    const posts = q(s.postSelectors).length;
+    const nsfwPosts = q(s.nsfwPostSelectors).length;
+    if (posts >= s.minPosts && nsfwPosts >= posts) {
+      return { nsfw: true, how: "every post on the page (" + posts + ") is marked NSFW" };
+    }
+    return { nsfw: null, how: posts ? nsfwPosts + " of " + posts + " posts marked NSFW" : "no posts found on the page" };
+  }
+
+  // Read Reddit's about.json answer. Returns { over18: true|false|null, detail }.
+  // A redirect to Reddit's over-18 confirmation page also means NSFW.
+  async function readAboutResponse(res) {
+    if (res.redirected && /\/over18/.test(res.url)) return { over18: true, detail: "redirected to the over-18 page" };
+    if (!res.ok) return { over18: null, detail: "HTTP " + res.status };
+    const type = res.headers.get("content-type") || "";
+    if (!/json/.test(type)) return { over18: null, detail: "got a web page instead of data (" + (type.split(";")[0] || "unknown") + ")" };
+    try {
+      const json = await res.json();
+      const v = json && json.data && json.data.over18;
+      if (typeof v === "boolean") return { over18: v, detail: "Reddit's over-18 flag" };
+      return { over18: null, detail: "no over-18 flag in the reply" };
+    } catch (e) {
+      return { over18: null, detail: "unreadable reply" };
+    }
   }
 
   // Match a post's text against a platform's tags and keywords.
@@ -331,7 +435,18 @@
     if (siteOf(fh) === siteOf(ph)) return null;
     if ((ads.embedHosts || []).some((d) => hostMatches(fh, d))) return null;
     if (flattenDomains(rules.domains).some((d) => hostMatches(fh, d))) return null;
+    if (scrollSiteFor(fh, rules)) return null; // GIF/comic embeds: handled as scrolling, not ads
     return "video in a frame from another site (" + fh + ")";
+  }
+
+  // An embedded GIF/comic site frame inside another page (e.g. a GIF host
+  // player on a subreddit). It never earns video credit; the page's scroll
+  // credit covers it. Returns the scroll kind, or null.
+  function scrollEmbedKind(frameUrl, pageUrl, rules) {
+    const fh = hostOf(frameUrl);
+    if (!fh || siteOf(fh) === siteOf(hostOf(pageUrl))) return null;
+    const ss = scrollSiteFor(fh, rules);
+    return ss ? ss.scrollKind : null;
   }
 
   // Splits class names / ids into words: "vjs-ad-playing" -> vjs, ad, playing;
@@ -359,6 +474,40 @@
   const AD_TEXT_RE =
     /\bskip\s+ad(s)?\b|\bskip\s+in\s+\d|\bskip\s*(›|»|>>)|\bad\s+\d+\s*(of|\/)\s*\d+\b|\byour video will (play|start|begin|resume)\b|\bvideo will (play|start|begin) after\b|\bad ends in\b|\bad\s*[·•|:]\s*\d+:\d\d|\bafter (this|the) ad\b/i;
 
+  // ---------- Shadow DOM ----------
+  // Some sites (new Reddit) draw their video players inside shadow DOM, which
+  // normal page searches can't see. These helpers look through open shadow roots.
+
+  // Parent element, stepping out of a shadow root to its host element.
+  function composedParent(el) {
+    if (el.parentElement) return el.parentElement;
+    const root = el.getRootNode && el.getRootNode();
+    return root && root.host ? root.host : null;
+  }
+
+  // Like element.closest(selector), but also looks past shadow root boundaries.
+  function closestComposed(el, selector) {
+    for (let n = el; n; n = composedParent(n)) {
+      try {
+        if (n.matches && n.matches(selector)) return n;
+      } catch (e) {
+        return null; // bad selector
+      }
+    }
+    return null;
+  }
+
+  // Every <video> in the document, including inside open shadow roots
+  // (only custom elements, whose names contain "-", can host those here).
+  function findVideos(root, out) {
+    out = out || [];
+    for (const v of root.querySelectorAll("video")) out.push(v);
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot && el.tagName.includes("-")) findVideos(el.shadowRoot, out);
+    }
+    return out;
+  }
+
   // The player box around a video: climb while the parent isn't much bigger
   // than the video itself (max 6 levels).
   function playerBox(video) {
@@ -366,7 +515,7 @@
     const vr = video.getBoundingClientRect ? video.getBoundingClientRect() : { width: 0, height: 0 };
     const va = vr.width * vr.height;
     for (let i = 0; i < 6; i++) {
-      const p = el.parentElement;
+      const p = composedParent(el);
       if (!p || p === p.ownerDocument.body) break;
       const pr = p.getBoundingClientRect();
       if (va > 0 && pr.width * pr.height > va * 2.25) break;
@@ -381,8 +530,18 @@
     const src = video.currentSrc || video.src || "";
     if (src && !src.startsWith("blob:") && isAdHost(hostOf(src), ads)) return "video file from an ad network";
 
+    // Inside a promoted/sponsored post (e.g. Reddit's promoted posts).
+    const sels = (ads.containerSelectors || []).join(",");
+    if (sels) {
+      try {
+        if (closestComposed(video, sels)) return "promoted post";
+      } catch (e) {
+        /* bad selector in rules: ignore */
+      }
+    }
+
     // Wrapped in a link to another site: a clickable ad.
-    const link = video.closest("a[href]");
+    const link = closestComposed(video, "a[href]");
     if (link) {
       const lh = hostOf(link.href);
       if (lh && siteOf(lh) !== siteOf(hostOf(pageUrl))) return "video is a link to another site";
@@ -390,7 +549,7 @@
 
     // The video or its player is marked as an ad ("vjs-ad-playing", "jw-flag-ads" ...).
     const box = playerBox(video);
-    for (let el = video; el; el = el.parentElement) {
+    for (let el = video; el; el = composedParent(el)) {
       if (hasAdName(el)) return "player is in ad mode";
       if (el === box) break;
     }
@@ -398,6 +557,27 @@
     // Ad-only text visible in the player ("Skip ad", "Ad 1 of 2", "Your video will play after the ad").
     const text = (box.innerText || box.textContent || "").slice(0, 3000);
     if (AD_TEXT_RE.test(text)) return "player shows an ad label";
+    return null;
+  }
+
+  // ---------- GIF sites: GIF or video? ----------
+  // GIF sites host both short silent loops ("GIFs", scroll rate) and real
+  // videos (full rate). A clip counts as a video if it has a sound track, or
+  // runs at least `minSeconds`. Both are set in the rules file (gifs.videoRule).
+  const DEFAULT_GIF_VIDEO_RULE = { audioMeansVideo: true, minSeconds: 60 };
+
+  function hasAudioTrack(video) {
+    if (video.audioTracks && video.audioTracks.length > 0) return true;
+    if (video.mozHasAudio) return true;
+    return typeof video.webkitAudioDecodedByteCount === "number" && video.webkitAudioDecodedByteCount > 0;
+  }
+
+  // Returns the reason it's a video ("has sound", "60 s or longer"), or null for a GIF.
+  function gifClipIsVideo(video, rule) {
+    rule = Object.assign({}, DEFAULT_GIF_VIDEO_RULE, rule || {});
+    if (rule.audioMeansVideo && hasAudioTrack(video)) return "has sound";
+    const d = video.duration;
+    if (rule.minSeconds && d && d >= rule.minSeconds) return rule.minSeconds + " s or longer";
     return null;
   }
 
@@ -656,6 +836,14 @@
     siteOf,
     isAdHost,
     frameAdReason,
+    scrollEmbedKind,
+    scrollSiteFor,
+    pageNsfwSignal,
+    readAboutResponse,
+    composedParent,
+    closestComposed,
+    findVideos,
+    gifClipIsVideo,
     hasAdName,
     videoAdReason,
     extractLabeledTags,
