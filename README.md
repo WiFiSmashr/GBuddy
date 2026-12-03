@@ -34,6 +34,9 @@
    display name in Settings, or stay **Anonymous**. You can also hide yourself from the boards
    entirely.
 
+   <img width="338" height="316" alt="image" src="https://github.com/user-attachments/assets/5c9ad5e7-f84d-408f-96eb-3d264f11a9b2" />
+
+
 **Privacy:** what you watch never leaves your browser. The Goon Buddy server only receives counts
 of seconds watched, never site names, page addresses or titles. You get a random ID instead of an
 account: no email, no password. Settings → Account has a **recovery code** that brings your
