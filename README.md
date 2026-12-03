@@ -218,6 +218,22 @@ and Tumblr labels, Discord's age-restricted channels). There is no way for a use
 site as explicit. The popup's **This page** card shows whether the page counts and which rule
 matched. A site that is missing or wrongly listed is fixed in `extension/rules/rules.json`.
 
+### Updating the rules
+
+The extension downloads the rules from the server (`/v1/rules`) when the browser starts and about
+once an hour, and saves the copy. A saved server copy stays in use, even when the server can't be
+reached, until a newer download replaces it. The copy built into the extension is only used until
+the server has been reached once. Settings shows which copy is in use and when it was downloaded.
+A download that isn't a valid rules file is ignored, and a failed check is retried after 5 minutes.
+
+To publish a rules update to everyone, without anyone reinstalling:
+
+1. Edit `extension/rules/rules.json` and raise `"version"`.
+2. From `server/`: `npm.cmd run deploy` (the server bundles that same file).
+3. Commit and push, so the built-in copy matches.
+
+Everyone has the new rules within about an hour.
+
 ### Server (milestone 3)
 
 A Cloudflare Worker with a D1 database, in `server/`. It stores only a random 10-digit ID, a hash

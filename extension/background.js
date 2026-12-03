@@ -100,13 +100,71 @@ function save(now) {
   }
 }
 
+// Rules come from the server: downloaded about once an hour and saved
+// ("serverRules"). A saved copy is used until a newer download replaces it,
+// even when the server can't be reached. The copy built into the extension is
+// only used until the server has been reached once.
+const RULES_REFRESH_MS = 60 * 60 * 1000;
+let rulesSource = null; // "server" | "built-in"
+let rulesFetchedAt = 0;
+let rulesRefreshing = null;
+let rulesRetryAt = 0; // after a failed download, wait 5 minutes before trying again
+let rulesError = null;
+
+// A downloaded rules file must look like one before it replaces the current rules.
+function validRules(r) {
+  return !!(r && typeof r === "object" && !Array.isArray(r) && r.version != null && r.domains && typeof r.domains === "object");
+}
+
 async function loadRules() {
-  if (rules) return rules;
-  // Local version: bundled file. Later: download the public rules file and
-  // fall back to the bundled copy.
-  const res = await fetch(chrome.runtime.getURL("rules/rules.json"));
-  rules = await res.json();
+  if (!rules) {
+    const { serverRules } = await chrome.storage.local.get("serverRules");
+    if (serverRules && validRules(serverRules.rules)) {
+      rules = serverRules.rules;
+      rulesSource = "server";
+      rulesFetchedAt = serverRules.fetchedAt || 0;
+    } else {
+      const res = await fetch(chrome.runtime.getURL("rules/rules.json"));
+      rules = await res.json();
+      rulesSource = "built-in";
+      rulesFetchedAt = 0;
+    }
+  }
+  if (Date.now() - rulesFetchedAt >= RULES_REFRESH_MS && Date.now() >= rulesRetryAt) refreshRules();
   return rules;
+}
+
+// Download the rules now. On any failure the current rules stay in use.
+function refreshRules() {
+  if (!rulesRefreshing) {
+    rulesRefreshing = (async () => {
+      await load();
+      let r = null;
+      let why = "the server sent something that isn't a rules file";
+      try {
+        const res = await fetch(serverUrl() + "/v1/rules", { cache: "no-store" });
+        if (res.ok) r = await res.json();
+        else why = "server error " + res.status;
+      } catch (e) {
+        why = "can't reach the server";
+      }
+      if (!validRules(r)) {
+        rulesError = why;
+        rulesRetryAt = Date.now() + 5 * 60 * 1000;
+        return false;
+      }
+      rulesError = null;
+      const now = Date.now();
+      await chrome.storage.local.set({ serverRules: { rules: r, fetchedAt: now } });
+      rules = r;
+      rulesSource = "server";
+      rulesFetchedAt = now;
+      return true;
+    })().finally(() => {
+      rulesRefreshing = null;
+    });
+  }
+  return rulesRefreshing;
 }
 
 // ---------- classification ----------
@@ -914,6 +972,7 @@ async function popupState() {
     page,
     summaries: state.summaries,
     rulesVersion: rules.version,
+    rules: { version: rules.version, source: rulesSource, fetchedAt: rulesFetchedAt, error: rulesError },
   };
 }
 
@@ -1026,6 +1085,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await save(true);
         return popupState();
       }
+      case "refreshRules":
+        await loadRules();
+        await refreshRules();
+        return popupState();
       case "getRecoveryCode": {
         await load();
         const ident = await ensureIdentity();
@@ -1092,6 +1155,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         state.profile.ageConfirmed = true;
         state.server.url = keepUrl;
         await chrome.storage.local.clear();
+        // The rules aren't personal data: keep the downloaded copy.
+        if (rulesSource === "server") await chrome.storage.local.set({ serverRules: { rules, fetchedAt: rulesFetchedAt } });
         await save(true);
         updateBadge();
         lastRefreshTry = 0;
@@ -1130,5 +1195,11 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   if (Date.now() - last >= GB.SESSION_IDLE_MS) await endSession("idle");
 });
 
-chrome.runtime.onStartup.addListener(() => load().then(() => updateBadge()));
-chrome.runtime.onInstalled.addListener(() => load().then(() => updateBadge()));
+// Rules: fresh download about once an hour, and when the browser starts.
+chrome.alarms.create("rules-refresh", { periodInMinutes: 60 });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "rules-refresh") loadRules().then(() => refreshRules());
+});
+
+chrome.runtime.onStartup.addListener(() => load().then(() => updateBadge()).then(() => loadRules()));
+chrome.runtime.onInstalled.addListener(() => load().then(() => updateBadge()).then(() => loadRules()));

@@ -12,11 +12,11 @@ const BASE = process.env.GBUDDY_API || "http://127.0.0.1:8788";
 const EXT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../extension");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function makeExtension() {
+function makeExtension({ base = BASE, storage: initial = {} } = {}) {
   const ip = "10.200." + Math.floor(Math.random() * 250) + "." + Math.floor(Math.random() * 250);
-  let storage = {};
+  let storage = structuredClone(initial);
   const on = {};
-  const listen = (name) => ({ addListener: (f) => (on[name] = f) });
+  const listen = (name) => ({ addListener: (f) => (on[name] = on[name] || []).push(f) });
   const tab = { id: 7, active: true, windowId: 1, url: "about:blank" };
   const chrome = {
     storage: {
@@ -60,10 +60,10 @@ function makeExtension() {
   ctx.importScripts = (p) => vm.runInContext(fs.readFileSync(path.join(EXT, p), "utf8"), ctx);
   const src = fs
     .readFileSync(path.join(EXT, "background.js"), "utf8")
-    .replace(/const DEFAULT_SERVER_URL = "[^"]*";/, `const DEFAULT_SERVER_URL = ${JSON.stringify(BASE)};`)
+    .replace(/const DEFAULT_SERVER_URL = "[^"]*";/, `const DEFAULT_SERVER_URL = ${JSON.stringify(base)};`)
     .replace(/const HEARTBEAT_MS = [^;]*;/, "const HEARTBEAT_MS = 2000;");
   vm.runInContext(src, ctx, { filename: "background.js" });
-  const send = (msg, sender = {}) => new Promise((resolve) => on.message(msg, sender, resolve));
+  const send = (msg, sender = {}) => new Promise((resolve) => on.message[0](msg, sender, resolve));
   return { send, tab, storage: () => storage, ctx };
 }
 
@@ -157,4 +157,48 @@ test("extension registers, earns XP on the server, and ends cleanly", async () =
   v = await fresh.send({ type: "restore", code: newCode });
   assert.equal(v.restoreOk, true, v.restoreError);
   assert.equal(v.account.id, newCode.split("-")[1]);
+});
+
+test("rules: built-in copy until the server is reached, then the saved server copy", async () => {
+  const OFFLINE = "http://127.0.0.1:9"; // nothing listens here
+  const bundled = JSON.parse(fs.readFileSync(path.join(EXT, "rules/rules.json"), "utf8"));
+
+  // Never reached the server: the built-in copy.
+  const off = makeExtension({ base: OFFLINE });
+  let v = await off.send({ type: "refreshRules" });
+  assert.equal(v.rules.source, "built-in");
+  assert.ok(v.rules.error, "the failed check is shown");
+
+  // Reached once: the server's copy is used and saved.
+  const on = makeExtension();
+  v = await on.send({ type: "refreshRules" });
+  assert.equal(v.rules.source, "server");
+  assert.equal(v.rules.error, null);
+  assert.ok(v.rules.fetchedAt > 0);
+  const saved = on.storage().serverRules;
+  assert.equal(saved.rules.version, bundled.version);
+
+  // A saved server copy stays in use while the server can't be reached,
+  // even if it differs from the built-in one.
+  const custom = structuredClone(saved);
+  custom.rules.version = "saved-999";
+  custom.fetchedAt = Date.now() - 2 * 3600e3; // over an hour old, so a check runs
+  const later = makeExtension({ base: OFFLINE, storage: { serverRules: custom } });
+  v = await later.send({ type: "refreshRules" });
+  assert.equal(v.rules.source, "server");
+  assert.equal(v.rules.version, "saved-999", "still the saved copy, not the built-in one");
+  assert.ok(v.rules.error);
+
+  // ...until a new copy comes from the server.
+  const back = makeExtension({ storage: { serverRules: custom } });
+  v = await back.send({ type: "getState" });
+  assert.equal(v.rules.version, "saved-999");
+  v = await back.send({ type: "refreshRules" });
+  assert.equal(v.rules.version, bundled.version);
+  assert.equal(back.storage().serverRules.rules.version, bundled.version);
+
+  // Reset keeps the downloaded rules (they aren't personal data).
+  await back.send({ type: "confirmAge" });
+  await back.send({ type: "resetAll", force: true });
+  assert.equal(back.storage().serverRules.rules.version, bundled.version);
 });

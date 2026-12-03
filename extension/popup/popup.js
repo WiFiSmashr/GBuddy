@@ -106,14 +106,32 @@ function render(v) {
   }
 
   $("today").textContent = GB.formatDuration(v.today.seconds) + ", " + fmtXp(v.today.xp) + " XP";
-  $("rulesVersion").textContent = v.rulesVersion;
+  renderRules(v.rules, v.rulesVersion);
   if (document.activeElement !== $("nameInput")) $("nameInput").value = v.profile.displayName;
   renderAccount(v);
 }
 
+// Which rules are in use: downloaded from the server (checked about once an hour) or
+// the copy built into the extension (only until the server is reached once).
+function renderRules(r, version) {
+  const el = $("rulesInfo");
+  if (!r) {
+    el.textContent = "Rules v" + version;
+    return;
+  }
+  let text =
+    r.source === "server"
+      ? "Rules v" + r.version + " from the server, downloaded " + ago(r.fetchedAt)
+      : "Rules v" + r.version + " built into the extension (the server hasn't been reached yet)";
+  if (r.error) text += " · last check failed: " + r.error;
+  el.textContent = text;
+}
+
 function ago(ms) {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
-  return s < 60 ? s + " s ago" : Math.round(s / 60) + " min ago";
+  if (s < 60) return s + " s ago";
+  if (s < 3600) return Math.round(s / 60) + " min ago";
+  return Math.round(s / 3600) + " h ago";
 }
 
 // Server link: ID, whether it's reachable, and what's still waiting to be sent.
