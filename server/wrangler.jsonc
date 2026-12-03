@@ -1,0 +1,26 @@
+{
+  // GBuddy API. Local: `npm run db:local` once, then `npm run dev`.
+  "name": "gbuddy-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "gbuddy",
+      "database_id": "550a6477-f011-4a63-849a-127475df5bd6",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    // Heartbeat limits (seconds). The extension sends one about every 60 s.
+    "MIN_HEARTBEAT_SECONDS": "15",
+    "MAX_HEARTBEAT_SECONDS": "600",
+    // Display-name rename cooldown, and new IDs allowed per network per day.
+    "NAME_COOLDOWN_DAYS": "7",
+    "REGISTER_LIMIT_PER_DAY": "10",
+    // How long a leaderboard page is reused before reading the database again.
+    "LEADERBOARD_CACHE_SECONDS": "60"
+  }
+  // IP_SALT is a secret (`wrangler secret put IP_SALT`), used to hash network
+  // addresses for the sign-up limit so raw IPs are never stored.
+}

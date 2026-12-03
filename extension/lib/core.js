@@ -165,7 +165,8 @@
   //  - post: a platform whose videos count per post (content script decides)
   //  - comic: comic site; time counts (at a reduced rate) while the user scrolls
   //  - none: never counts
-  // `overrides` = { pages: {pageKey: bool}, sites: {host: bool} }
+  // Only the rules file and the sites' own signals decide: there is no way
+  // for a user to mark a page or site as explicit.
   // Scroll credit settings (comic sites, GIF sites, NSFW subreddits all share
   // them): rate and how recently the user must have scrolled.
   function scrollSettings(rules) {
@@ -187,7 +188,7 @@
   // `extra.nsfwSubs`: { subreddit: true|false } learned from Reddit's own
   // over-18 flag (see the content script). Unknown subreddits come back with
   // `checkSubreddit` so the content script can look it up.
-  function classifyUrl(url, rules, overrides, extra) {
+  function classifyUrl(url, rules, extra) {
     let u;
     try {
       u = new URL(url);
@@ -196,19 +197,11 @@
     }
     if (!/^https?:$/.test(u.protocol)) return { kind: "none", rule: "not a web page" };
     const host = u.hostname.toLowerCase();
-    overrides = overrides || {};
     const nsfwSubs = (extra && extra.nsfwSubs) || {};
 
-    const pageKey = normalizePageKey(url);
-    const pageOv = overrides.pages && overrides.pages[pageKey];
     // Every explicit page: browsing earns scroll credit (0.5x while scrolling),
     // and a playing video earns the full rate.
     const explicit = (rule) => ({ kind: "explicit", rule, scrollKind: "site", scroll: scrollSettings(rules) });
-    if (pageOv === true) return explicit("you marked this page explicit");
-    if (pageOv === false) return { kind: "none", rule: "you marked this page not explicit" };
-    const siteOv = overrides.sites && overrides.sites[host];
-    if (siteOv === true) return explicit("you marked this site explicit");
-    if (siteOv === false) return { kind: "none", rule: "you marked this site not explicit" };
 
     const ss = scrollSiteFor(host, rules);
     if (ss) {
@@ -371,17 +364,35 @@
     return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
-  function eventMultiplierFor(url, rules, today) {
+  // The best event running today for this page, or null. The client only
+  // names the event's domain to the server; the server checks the date itself.
+  function eventFor(url, rules, today) {
     let host;
     try {
       host = new URL(url).hostname;
     } catch (e) {
-      return 1;
+      return null;
     }
-    let best = 1;
+    let best = null;
     for (const ev of rules.events || []) {
-      if (!ev.domain) continue;
-      if (ev.date === today && hostMatches(host, ev.domain)) best = Math.max(best, ev.multiplier || 1);
+      if (!ev.domain || ev.date !== today || !hostMatches(host, ev.domain)) continue;
+      if (!best || (ev.multiplier || 1) > (best.multiplier || 1)) best = ev;
+    }
+    return best;
+  }
+
+  function eventMultiplierFor(url, rules, today) {
+    const ev = eventFor(url, rules, today);
+    return ev ? Math.max(1, ev.multiplier || 1) : 1;
+  }
+
+  // Server side: the multiplier for an event the client named, only if the
+  // rules file has that domain on `today`.
+  function eventMultiplierByDomain(domain, rules, today) {
+    let best = 1;
+    if (!domain) return best;
+    for (const ev of rules.events || []) {
+      if (ev.domain === domain && ev.date === today) best = Math.max(best, ev.multiplier || 1);
     }
     return best;
   }
@@ -915,6 +926,8 @@
     classifyUrl,
     matchPostText,
     eventMultiplierFor,
+    eventFor,
+    eventMultiplierByDomain,
     cleanKeywords,
     cleanTag,
     termsForVideo,

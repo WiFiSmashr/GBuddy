@@ -94,13 +94,6 @@ function render(v) {
       : pg.skipKind === "preview"
       ? "⏭️ Hover preview playing, not counted as a video (" + pg.adSkip + ")"
       : "🚫 Ad playing, not counted (" + pg.adSkip + ")";
-    $("ovHost").textContent = pg.host || "this page";
-    const scope = $("ovScope").value;
-    const cur = scope === "site" ? pg.siteOverride : pg.pageOverride;
-    for (const b of document.querySelectorAll("[data-ov]")) {
-      const val = b.dataset.ov === "null" ? undefined : b.dataset.ov === "true";
-      b.classList.toggle("active", cur === val);
-    }
   }
 
   $("copyLast").hidden = !v.summaries.length;
@@ -115,6 +108,43 @@ function render(v) {
   $("today").textContent = GB.formatDuration(v.today.seconds) + ", " + fmtXp(v.today.xp) + " XP";
   $("rulesVersion").textContent = v.rulesVersion;
   if (document.activeElement !== $("nameInput")) $("nameInput").value = v.profile.displayName;
+  renderAccount(v);
+}
+
+function ago(ms) {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  return s < 60 ? s + " s ago" : Math.round(s / 60) + " min ago";
+}
+
+// Server link: ID, whether it's reachable, and what's still waiting to be sent.
+function renderAccount(v) {
+  const a = v.account;
+  if (!a) return;
+  $("accId").textContent = a.id || "none yet";
+  $("copyRecovery").disabled = !a.id;
+  const waiting = a.pendingSeconds >= 1 ? " · " + GB.formatDuration(a.pendingSeconds) + " waiting to send" : "";
+  const st = $("accStatus");
+  if (a.error) {
+    st.textContent = "⚠️ " + a.error + waiting;
+    st.className = "error-text";
+  } else if (!a.id) {
+    st.textContent = "connecting…";
+    st.className = "muted";
+  } else {
+    st.textContent = "✅ connected" + (a.lastSyncAt ? " · last sent " + ago(a.lastSyncAt) : "") + waiting;
+    st.className = "muted";
+  }
+  if (document.activeElement !== $("showOnBoards")) $("showOnBoards").checked = !a.hidden;
+  $("showOnBoards").disabled = !a.id;
+  $("serverRow").hidden = !v.profile.debug;
+  if (document.activeElement !== $("serverUrl")) $("serverUrl").value = a.customUrl ? a.url : "";
+  $("serverUrl").placeholder = a.customUrl ? "" : a.url;
+}
+
+function setMsg(id, text, ok) {
+  const el = $(id);
+  el.textContent = text || "";
+  el.className = "small " + (ok ? "ok-text" : "error-text");
 }
 
 // Debug panel: what the current second is worth and why.
@@ -295,17 +325,48 @@ $("copyLast").onclick = () => {
   if (view && view.summaries.length) copyText(GB.buildSummary(view.summaries[0]), $("copyLast"));
 };
 $("clearSummaries").onclick = () => act({ type: "clearSummaries" });
-$("saveName").onclick = () => {
+$("saveName").onclick = async () => {
   const name = $("nameInput").value.trim();
   if (name && (name.length < 3 || name.length > 20)) {
-    alert("Display name must be 3 to 20 characters (or empty for Anonymous).");
+    setMsg("nameMsg", "Names must be 3 to 20 characters (or empty for Anonymous).");
     return;
   }
-  act({ type: "setName", name });
+  setMsg("nameMsg", "Saving…", true);
+  const res = await send({ type: "setName", name });
+  render(res);
+  setMsg("nameMsg", res.nameError || "✅ Saved", !res.nameError);
+  if (res.nameError) $("nameInput").focus();
 };
-$("resetAll").onclick = () => {
-  if (confirm("Delete all local GBuddy data (XP, streak, summaries, corrections)? This cannot be undone.")) {
-    act({ type: "resetAll" });
+$("copyRecovery").onclick = async () => {
+  const res = await send({ type: "getRecoveryCode" });
+  if (res && res.code) copyText(res.code, $("copyRecovery"));
+  else setMsg("accMsg", (res && res.error) || "No ID yet.");
+};
+$("restoreBtn").onclick = async () => {
+  const code = $("restoreInput").value.trim();
+  if (!code) return;
+  if (!confirm("Switch this browser to the ID in that recovery code? Copy your current recovery code first if you want to keep it.")) return;
+  const res = await send({ type: "restore", code });
+  render(res);
+  setMsg("accMsg", res.restoreError || "✅ Restored", !res.restoreError);
+  if (!res.restoreError) $("restoreInput").value = "";
+};
+$("saveServer").onclick = async () => {
+  const res = await send({ type: "setServerUrl", url: $("serverUrl").value });
+  $("serverUrl").blur();
+  render(res);
+  setMsg("serverMsg", res.serverError || "");
+};
+$("resetAll").onclick = async () => {
+  if (
+    confirm(
+      "Delete everything: your XP and name on the server, plus all local data (streak, summaries)? " +
+        "You'll get a new ID. This cannot be undone."
+    )
+  ) {
+    const res = await send({ type: "resetAll" });
+    render(res);
+    setMsg("resetMsg", res.resetError || "");
   }
 };
 // Advanced stats: turning on always goes through the disclaimer.
@@ -342,15 +403,121 @@ $("advAccept").onclick = async () => {
     render(res);
   }
 };
-$("ovScope").onchange = () => render(view);
-for (const b of document.querySelectorAll("[data-ov]")) {
+
+$("showOnBoards").onchange = async (e) => {
+  const res = await send({ type: "setHidden", hidden: !e.target.checked });
+  render(res);
+  setMsg("accMsg", res.hiddenError || "");
+  for (const k of Object.keys(boardData)) delete boardData[k]; // your row changes
+};
+
+// ---------- Goon / Leaderboards tabs ----------
+
+let tab = localStorage.getItem("gbTab") === "board" ? "board" : "goon";
+let board = localStorage.getItem("gbBoard") === "time" ? "time" : "level";
+const boardData = {}; // board -> { at, res }
+const boardLoading = {}; // board -> a request is out
+const MEDALS = ["🥇", "🥈", "🥉"];
+
+function showTab(name) {
+  tab = name;
+  localStorage.setItem("gbTab", name);
+  for (const b of document.querySelectorAll(".tabs .tab")) b.classList.toggle("on", b.dataset.tab === name);
+  $("goonTab").hidden = name !== "goon";
+  $("boardTab").hidden = name !== "board";
+  if (name === "board") loadBoard();
+}
+
+// `quiet`: the once-a-second timer; only fetches (and redraws) when the data is a minute old.
+async function loadBoard(quiet) {
+  for (const b of document.querySelectorAll(".seg button")) b.classList.toggle("on", b.dataset.board === board);
+  const have = boardData[board];
+  if (quiet && have && Date.now() - have.at < 60000) return;
+  if (have) renderBoard(have.res);
+  else {
+    $("boardMe").textContent = "Loading…";
+    $("boardList").replaceChildren();
+  }
+  if ((have && Date.now() - have.at < 60000) || boardLoading[board]) return;
+  const which = board;
+  boardLoading[which] = true;
+  let res;
+  try {
+    res = await send({ type: "leaderboard", board: which });
+  } finally {
+    boardLoading[which] = false;
+  }
+  boardData[which] = { at: Date.now(), res };
+  if (which === board && tab === "board") renderBoard(res);
+}
+
+function renderBoard(res) {
+  const list = $("boardList");
+  if (!res || res.error) {
+    $("boardMe").textContent = "⚠️ " + ((res && res.error) || "Couldn't load the leaderboard.");
+    list.replaceChildren();
+    $("boardNote").textContent = "";
+    return;
+  }
+  const me = res.me;
+  const isTime = res.board === "time";
+  const value = (r) => (isTime ? GB.formatShortDuration(r.seconds) : "Lv " + r.level);
+  const detail = (r) => (isTime ? "Lv " + r.level : fmtXp(r.xp) + " XP");
+
+  const meBox = $("boardMe");
+  if (!me) meBox.textContent = "Connecting to the server…";
+  else if (me.hidden) meBox.textContent = "🙈 You're hidden from the leaderboards (Settings → Account).";
+  else if (!me.rank) meBox.textContent = isTime ? "Watch something to get on this board." : "Earn some XP to get on this board.";
+  else {
+    meBox.replaceChildren();
+    const b = document.createElement("b");
+    b.textContent = "#" + me.rank.toLocaleString("en-US");
+    meBox.append("Your rank: ", b, " of " + me.of.toLocaleString("en-US") + " · " + value(me));
+  }
+
+  if (!res.rows.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "Nobody on this board yet.";
+    list.replaceChildren(li);
+  } else {
+    list.replaceChildren(
+      ...res.rows.map((r) => {
+        const li = document.createElement("li");
+        if (me && !me.hidden && me.rank === r.rank) li.className = "me";
+        const rank = document.createElement("span");
+        rank.className = "rank";
+        rank.textContent = MEDALS[r.rank - 1] || r.rank;
+        const who = document.createElement("span");
+        who.className = "who";
+        who.textContent = r.name;
+        who.title = r.name;
+        const val = document.createElement("span");
+        val.className = "val";
+        const small = document.createElement("small");
+        small.textContent = detail(r);
+        val.append(value(r), small);
+        li.append(rank, who, val);
+        return li;
+      })
+    );
+  }
+  $("boardNote").textContent =
+    "Top " + res.rows.length + " · all time · updated " + new Date(res.updatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+for (const b of document.querySelectorAll(".tabs .tab")) b.onclick = () => showTab(b.dataset.tab);
+for (const b of document.querySelectorAll(".seg button")) {
   b.onclick = () => {
-    if (!view || !view.page) return;
-    const scope = $("ovScope").value;
-    const value = b.dataset.ov === "null" ? null : b.dataset.ov === "true";
-    act({ type: "setOverride", scope, key: scope === "site" ? view.page.host : view.page.pageKey, value });
+    board = b.dataset.board;
+    localStorage.setItem("gbBoard", board);
+    loadBoard();
   };
 }
 
+showTab(tab);
 act({ type: "getState" });
-setInterval(() => act({ type: "getState" }), 1000);
+setInterval(() => {
+  act({ type: "getState" });
+  if (tab === "board") loadBoard(true); // re-fetches once a minute
+}, 1000);

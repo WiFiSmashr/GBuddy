@@ -1,0 +1,16 @@
+{
+  "name": "gbuddy-server",
+  "private": true,
+  "description": "GBuddy API: anonymous IDs, display names and server-side XP from heartbeats (Cloudflare Workers + D1)",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "db:local": "wrangler d1 migrations apply gbuddy --local",
+    "db:remote": "wrangler d1 migrations apply gbuddy --remote",
+    "deploy": "wrangler deploy",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

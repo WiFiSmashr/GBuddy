@@ -1,16 +1,35 @@
-// GBuddy background worker (local-only version).
-// Owns all state: sessions, XP, days, summaries and user corrections.
-// In the server version, XP decisions move to the server; here they are local.
+// GBuddy background worker.
+// Owns local state: sessions, summaries and tags. XP is
+// decided by the server: this worker counts seconds of playback/browsing,
+// shows a live estimate, and sends the seconds to the server in heartbeats
+// about once a minute. The server's totals then replace the estimate.
 importScripts("lib/core.js");
 const GB = globalThis.GB;
+
+// The deployed API. Can be changed in Settings while Debug is on (e.g. http://127.0.0.1:8787 for a local server).
+const DEFAULT_SERVER_URL = "https://gbuddy-api.gbuddy-server.workers.dev";
+const HEARTBEAT_MS = 60 * 1000;
 
 const DEFAULT_STATE = {
   profile: { xp: 0, displayName: "", ageConfirmed: false, advancedStats: false, debug: false },
   days: {}, // "YYYY-MM-DD" (UTC) -> { seconds, xp }
   session: null,
   summaries: [], // last 10
-  overrides: { pages: {}, sites: {} },
   lastCreditAt: 0,
+  // Server link. identities: server URL -> { id, secret } (one per server, so
+  // switching to a test server doesn't lose the real ID).
+  identities: {},
+  server: {
+    url: null, // null = DEFAULT_SERVER_URL
+    session: null, // { id, seq, nonce } of the server-side session
+    // Seconds not yet sent, keyed "video|<event domain>" / "scroll|", plus the
+    // local XP estimate for them (shown until the server confirms).
+    pending: { parts: {}, seconds: 0, xp: 0 },
+    last: null, // the server's last answer: { xp, today, day, streak, streakDay, ... }
+    lastSyncAt: 0,
+    lastAttemptAt: 0,
+    error: null,
+  },
 };
 
 let state = null;
@@ -36,7 +55,9 @@ async function load() {
   state = structuredClone(DEFAULT_STATE);
   for (const k of Object.keys(DEFAULT_STATE)) if (stored[k] !== undefined) state[k] = stored[k];
   state.profile = Object.assign({}, DEFAULT_STATE.profile, state.profile);
+  state.server = Object.assign(structuredClone(DEFAULT_STATE.server), state.server);
   adv = stored.advLive || null;
+  chrome.storage.local.remove("overrides"); // old hand-made corrections, no longer used
   return state;
 }
 
@@ -116,7 +137,7 @@ async function classifyTab(url, isTop, frameUrl) {
     }
     if (embed) return { kind: "none", rule: embed + " embed (counts as scrolling, not video)" };
   }
-  const c = GB.classifyUrl(url, r, state.overrides, {
+  const c = GB.classifyUrl(url, r, {
     nsfwSubs: await nsfwSubMap(),
     subCheckFail: Object.fromEntries(subCheckFail),
     nsfwChannels: await nsfwChannelMap(),
@@ -245,6 +266,7 @@ async function startSession() {
   if (!state.session) state.session = newSession(Date.now());
   await save(true);
   updateBadge();
+  syncServer(); // opens the server-side session
 }
 
 async function endSession(reason) {
@@ -281,6 +303,7 @@ async function endSession(reason) {
   await chrome.storage.local.remove("advLive");
   await save(true);
   updateBadge();
+  syncServer(); // sends what's left, then closes the server-side session
   return summary;
 }
 
@@ -494,10 +517,13 @@ async function creditTick(msg, sender) {
 
   const today = GB.dayKey(now);
   const day = state.days[today] || (state.days[today] = { seconds: 0, xp: 0 });
-  const streakDay = GB.streakDayFor(state.days, today);
+  // The server's streak once it has answered today; the local one before that.
+  const srvLast = state.server.last;
+  const streakDay = srvLast && srvLast.day === today ? srvLast.streakDay : GB.streakDayFor(state.days, today);
   // Scroll credit (comic/GIF sites, scrolling a NSFW subreddit) earns its rate
   // (0.5) times whatever the streak/event bonus gives. Videos earn the full rate.
-  const eventMult = GB.eventMultiplierFor(tab.url, rules, today);
+  const event = GB.eventFor(tab.url, rules, today);
+  const eventMult = event ? Math.max(1, event.multiplier || 1) : 1;
   const mult = GB.combinedMultiplier(streakDay, eventMult, scrollRate);
   const capped = day.seconds >= GB.DAILY_BASE_CAP_SECONDS;
   const got = GB.creditXp(credit, day.seconds, mult);
@@ -531,6 +557,14 @@ async function creditTick(msg, sender) {
   s.xp += got.xp;
   s.lastPlaybackAt = now; // any counted second (video or browsing) keeps the session alive
 
+  // Queue the raw second for the server, which applies its own caps and rates.
+  const pend = state.server.pending;
+  const pkey = (isScroll ? "scroll" : "video") + "|" + (event ? event.domain : "");
+  pend.parts[pkey] = (pend.parts[pkey] || 0) + credit;
+  pend.seconds += got.seconds;
+  pend.xp += got.xp;
+  if (now - state.server.lastAttemptAt >= HEARTBEAT_MS) syncServer();
+
   const meta = tabMeta.get(tab.id) || {};
   const isTopFrame = sender.frameId === 0;
   const videoKey = msg.videoKey || "tab" + tab.id;
@@ -555,6 +589,222 @@ async function creditTick(msg, sender) {
   return { counted: true, credit: got.seconds };
 }
 
+// ---------- server ----------
+
+function serverUrl() {
+  return (state.server.url || DEFAULT_SERVER_URL).replace(/\/+$/, "");
+}
+
+function identity() {
+  return state.identities[serverUrl()] || null;
+}
+
+function recoveryCode(ident) {
+  return "GB1-" + ident.id + "-" + ident.secret;
+}
+
+function parseRecoveryCode(code) {
+  const m = /^GB1-(\d{10})-([A-Za-z0-9_-]{20,100})$/.exec(String(code || "").trim());
+  return m ? { id: m[1], secret: m[2] } : null;
+}
+
+// One API call. Never throws: { status, data, error } (status 0 = unreachable).
+async function api(method, path, body, ident) {
+  if (ident === undefined) ident = identity();
+  const headers = {};
+  if (ident) headers.authorization = "Bearer " + ident.id + "." + ident.secret;
+  if (body !== undefined) headers["content-type"] = "application/json";
+  let res;
+  try {
+    res = await fetch(serverUrl() + path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch (e) {
+    return { status: 0, data: null, error: "Can't reach the server" };
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (e) {}
+  return { status: res.status, data, error: res.ok ? null : (data && data.message) || "Server error " + res.status };
+}
+
+// Take the server's numbers as the truth, plus whatever is still waiting to be sent.
+function applyServer(d) {
+  if (!d || typeof d.xp !== "number" || !d.today) return;
+  const pend = state.server.pending;
+  state.server.last = {
+    xp: d.xp,
+    level: d.level,
+    today: d.today,
+    day: d.day,
+    streak: d.streak,
+    streakDay: d.streakDay,
+    displayName: d.displayName || "",
+    nameChangeAllowedAt: d.nameChangeAllowedAt || 0,
+    hidden: !!d.hidden,
+    at: Date.now(),
+  };
+  state.profile.xp = d.xp + pend.xp;
+  state.profile.displayName = d.displayName || "";
+  state.days[d.day] = { seconds: d.today.seconds + pend.seconds, xp: d.today.xp + pend.xp };
+}
+
+// The server doesn't know this ID (deleted, or a test server was wiped):
+// forget it; a new one is made on the next sync.
+function lostIdentity() {
+  delete state.identities[serverUrl()];
+  state.server.session = null;
+  state.server.last = null;
+  state.server.error = "The server didn't recognise this ID, so a new one will be made.";
+}
+
+async function ensureIdentity() {
+  if (identity()) return identity();
+  if (!state.profile.ageConfirmed) return null;
+  const url = serverUrl();
+  const r = await api("POST", "/v1/register", undefined, null);
+  if (r.status !== 201 || !r.data || !r.data.id) {
+    state.server.error = r.error || "Couldn't get an ID";
+    return null;
+  }
+  state.identities[url] = { id: r.data.id, secret: r.data.secret, createdAt: Date.now() };
+  state.server.error = null;
+  await save(true);
+  return state.identities[url];
+}
+
+function pendingEmpty() {
+  return !Object.values(state.server.pending.parts).some((v) => v > 0);
+}
+
+function pendingSeconds() {
+  return Object.values(state.server.pending.parts).reduce((a, b) => a + b, 0);
+}
+
+// One sync at a time. Sends pending seconds (opening a server session first
+// if needed), or closes the server session once the local one has ended.
+let syncing = null;
+let retryTimer = null;
+function syncServer() {
+  if (!syncing) {
+    syncing = doSync()
+      .catch((e) => {
+        state.server.error = String(e);
+      })
+      .finally(() => {
+        syncing = null;
+        save();
+      });
+  }
+  return syncing;
+}
+
+async function closeServerSession() {
+  const srv = state.server;
+  if (srv.session) await api("POST", "/v1/session/end", { session: srv.session.id });
+  srv.session = null;
+}
+
+async function doSync() {
+  await load();
+  const srv = state.server;
+  srv.lastAttemptAt = Date.now();
+  const ident = await ensureIdentity();
+  if (!ident) return;
+  const hasWork = !pendingEmpty();
+  if (!state.session && !hasWork) return closeServerSession();
+
+  if (!srv.session) {
+    const r = await api("POST", "/v1/session/start", {});
+    if (r.status === 401) return lostIdentity();
+    if (r.status !== 200) {
+      srv.error = r.error;
+      return;
+    }
+    srv.session = { id: r.data.session, seq: r.data.seq, nonce: r.data.nonce };
+    srv.error = null;
+  }
+  if (!hasWork) return;
+
+  // Snapshot what's sent; anything counted while the request is out stays pending.
+  const sent = Object.assign({}, srv.pending.parts);
+  const sentXp = srv.pending.xp;
+  const sentSeconds = srv.pending.seconds;
+  const parts = Object.entries(sent)
+    .filter(([, s]) => s > 0)
+    .map(([k, s]) => {
+      const [kind, event] = k.split("|");
+      return { kind, event: event || undefined, seconds: Math.round(s * 1000) / 1000 };
+    });
+  const r = await api("POST", "/v1/heartbeat", {
+    session: srv.session.id,
+    seq: srv.session.seq + 1,
+    nonce: srv.session.nonce,
+    parts,
+  });
+  if (r.status === 200) {
+    // Sent seconds are done with, even if the server credited fewer (its caps win).
+    for (const [k, v] of Object.entries(sent)) {
+      const left = (srv.pending.parts[k] || 0) - v;
+      if (left > 1e-6) srv.pending.parts[k] = left;
+      else delete srv.pending.parts[k];
+    }
+    srv.pending.xp = Math.max(0, srv.pending.xp - sentXp);
+    srv.pending.seconds = Math.max(0, srv.pending.seconds - sentSeconds);
+    srv.session.seq = r.data.seq;
+    srv.session.nonce = r.data.nonce;
+    srv.lastSyncAt = Date.now();
+    srv.error = null;
+    applyServer(r.data);
+    if (!state.session && pendingEmpty()) await closeServerSession();
+    return;
+  }
+  if (r.status === 429 && r.data && r.data.retryIn) {
+    // Too soon after the last heartbeat (e.g. the session just ended): retry shortly.
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(syncServer, (r.data.retryIn + 1) * 1000);
+    return;
+  }
+  if (r.status === 409) {
+    // Replaced by a newer session, or out of step: open a new one next time.
+    // The pending seconds are kept and sent with it.
+    srv.session = null;
+    return;
+  }
+  if (r.status === 401) return lostIdentity();
+  srv.error = r.error;
+}
+
+// Refresh the server totals when the popup is open and nothing was heard for a minute.
+let refreshing = false;
+let lastRefreshTry = 0;
+async function refreshFromServer() {
+  if (refreshing || syncing) return;
+  const last = state.server.last;
+  if ((last && Date.now() - last.at < 60000) || Date.now() - lastRefreshTry < 15000) return;
+  lastRefreshTry = Date.now();
+  if (!identity()) {
+    syncServer(); // registers
+    return;
+  }
+  refreshing = true;
+  try {
+    const r = await api("GET", "/v1/me");
+    if (r.status === 200) {
+      applyServer(r.data);
+      state.server.error = null;
+      save();
+    } else if (r.status === 401) lostIdentity();
+    else state.server.error = r.error;
+  } finally {
+    refreshing = false;
+  }
+}
+
 // ---------- badge ----------
 
 let badgeTimer = null;
@@ -571,8 +821,13 @@ function updateBadge(counting) {
 async function popupState() {
   await load();
   await loadRules();
+  refreshFromServer();
   const now = Date.now();
   const today = GB.dayKey(now);
+  // Streak from the server once it has answered today; the local one before that.
+  const srvLast = state.server.last;
+  const srvToday = srvLast && srvLast.day === today;
+  const ident = identity();
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   let page = null;
   if (tab && tab.url) {
@@ -608,8 +863,6 @@ async function popupState() {
         const a = tabAd.get(tab.id);
         return a && Date.now() - a.at < 6000 ? a.kind : null;
       })(),
-      pageOverride: state.overrides.pages[GB.normalizePageKey(tab.url)],
-      siteOverride: state.overrides.sites[host],
     };
   }
   const s = state.session;
@@ -635,8 +888,20 @@ async function popupState() {
     profile: state.profile,
     progress: GB.levelProgress(state.profile.xp),
     today: state.days[today] || { seconds: 0, xp: 0 },
-    streak: GB.currentStreak(state.days, today),
-    multiplier: GB.combinedMultiplier(GB.streakDayFor(state.days, today), 1),
+    streak: srvToday ? srvLast.streak : GB.currentStreak(state.days, today),
+    multiplier: GB.combinedMultiplier(srvToday ? srvLast.streakDay : GB.streakDayFor(state.days, today), 1),
+    account: {
+      url: serverUrl(),
+      customUrl: !!state.server.url,
+      id: ident ? ident.id : null,
+      connected: !!(ident && srvLast && !state.server.error),
+      error: state.server.error,
+      lastSyncAt: state.server.lastSyncAt,
+      lastHeardAt: srvLast ? srvLast.at : 0,
+      pendingSeconds: pendingSeconds(),
+      nameChangeAllowedAt: srvLast ? srvLast.nameChangeAllowedAt : 0,
+      hidden: !!(srvLast && srvLast.hidden),
+    },
     session: s && {
       startedAt: s.startedAt,
       lastPlaybackAt: s.lastPlaybackAt,
@@ -650,14 +915,6 @@ async function popupState() {
     summaries: state.summaries,
     rulesVersion: rules.version,
   };
-}
-
-async function setOverride({ scope, key, value }) {
-  await load();
-  const bucket = scope === "site" ? state.overrides.sites : state.overrides.pages;
-  if (value === null) delete bucket[key];
-  else bucket[key] = !!value;
-  await save(true);
 }
 
 // ---------- messages ----------
@@ -729,15 +986,88 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await load();
         state.profile.ageConfirmed = true;
         await save(true);
+        syncServer(); // gets an ID
         return popupState();
-      case "setName":
+      case "setName": {
+        // Names live on the server, which checks them and the rename cooldown.
         await load();
-        state.profile.displayName = String(msg.name || "").trim().slice(0, 20);
+        if (!(await ensureIdentity())) {
+          return Object.assign(await popupState(), { nameError: state.server.error || "Not connected to the server." });
+        }
+        const r = await api("POST", "/v1/name", { name: String(msg.name || "") });
+        if (r.status === 401) lostIdentity();
+        if (r.status !== 200) return Object.assign(await popupState(), { nameError: r.error });
+        applyServer(r.data);
+        await save(true);
+        return Object.assign(await popupState(), { nameOk: true });
+      }
+      case "leaderboard": {
+        // One board (top 100) plus your own place on it.
+        await load();
+        const board = msg.board === "time" ? "time" : "level";
+        const [list, mine] = await Promise.all([
+          api("GET", "/v1/leaderboard?board=" + board, undefined, null),
+          identity() ? api("GET", "/v1/leaderboard/me") : Promise.resolve(null),
+        ]);
+        if (list.status !== 200) return { error: list.error };
+        return {
+          board,
+          rows: list.data.rows,
+          updatedAt: list.data.updatedAt,
+          me: mine && mine.status === 200 ? Object.assign({ hidden: mine.data.hidden }, mine.data[board]) : null,
+        };
+      }
+      case "setHidden": {
+        await load();
+        if (!(await ensureIdentity())) return Object.assign(await popupState(), { hiddenError: state.server.error || "Not connected to the server." });
+        const r = await api("POST", "/v1/hidden", { hidden: !!msg.hidden });
+        if (r.status !== 200) return Object.assign(await popupState(), { hiddenError: r.error });
+        applyServer(r.data);
         await save(true);
         return popupState();
-      case "setOverride":
-        await setOverride(msg);
+      }
+      case "getRecoveryCode": {
+        await load();
+        const ident = await ensureIdentity();
+        return ident ? { code: recoveryCode(ident) } : { error: state.server.error || "Not connected to the server." };
+      }
+      case "restore": {
+        // Switch this install to an existing ID from its recovery code.
+        await load();
+        const ident = parseRecoveryCode(msg.code);
+        if (!ident) return Object.assign(await popupState(), { restoreError: "That doesn't look like a GBuddy recovery code." });
+        const r = await api("GET", "/v1/me", undefined, ident);
+        if (r.status !== 200) {
+          return Object.assign(await popupState(), {
+            restoreError: r.status === 401 ? "The server doesn't know that code." : r.error,
+          });
+        }
+        await closeServerSession();
+        state.identities[serverUrl()] = Object.assign(ident, { createdAt: Date.now(), restored: true });
+        state.server.pending = { parts: {}, seconds: 0, xp: 0 };
+        state.server.error = null;
+        applyServer(r.data);
+        await save(true);
+        if (state.session) syncServer();
+        return Object.assign(await popupState(), { restoreOk: true });
+      }
+      case "setServerUrl": {
+        // Debug only: point the extension at another server (e.g. a local test one).
+        await load();
+        const raw = String(msg.url || "").trim();
+        if (raw && !/^https?:\/\/[^\s/]+(\/[^\s]*)?$/i.test(raw)) {
+          return Object.assign(await popupState(), { serverError: "Enter a full http:// or https:// address." });
+        }
+        await closeServerSession();
+        state.server.url = raw && raw.replace(/\/+$/, "") !== DEFAULT_SERVER_URL ? raw.replace(/\/+$/, "") : null;
+        state.server.last = null;
+        state.server.error = null;
+        state.server.pending = { parts: {}, seconds: 0, xp: 0 };
+        await save(true);
+        lastRefreshTry = 0;
+        syncServer();
         return popupState();
+      }
       case "clearSummaries":
         await load();
         state.summaries = [];
@@ -745,13 +1075,27 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await save(true);
         return popupState();
       case "resetAll":
+        // Also deletes this ID's data on the server; a new ID is made afterwards.
+        await load();
+        if (identity()) {
+          const r = await api("POST", "/v1/delete", {});
+          if (r.status !== 200 && r.status !== 401 && !msg.force) {
+            return Object.assign(await popupState(), {
+              resetError: "Couldn't delete your server data (" + r.error + "). Nothing was reset.",
+            });
+          }
+        }
+        const keepUrl = state.server.url;
         adv = null;
         clearTimeout(advTimer);
         state = structuredClone(DEFAULT_STATE);
         state.profile.ageConfirmed = true;
+        state.server.url = keepUrl;
         await chrome.storage.local.clear();
         await save(true);
         updateBadge();
+        lastRefreshTry = 0;
+        syncServer(); // new ID
         return popupState();
     }
   };
@@ -777,6 +1121,9 @@ chrome.alarms.create("idle-check", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(async (a) => {
   if (a.name !== "idle-check") return;
   await load();
+  // Also a fallback for heartbeats: sends anything still waiting, and closes
+  // a server session left open after the local one ended.
+  if (!pendingEmpty() || (state.server.session && !state.session)) syncServer();
   const s = state.session;
   if (!s) return;
   const last = s.lastPlaybackAt || s.startedAt;

@@ -87,12 +87,11 @@
       },
       events: [{ domain: "adult.example", date: "2026-12-25", multiplier: 2 }],
     };
-    const k = (url, ov) => GB.classifyUrl(url, testRules, ov).kind;
-    t("explicit pages (listed, or marked) browse at the scroll rate", () => {
+    const k = (url, extra) => GB.classifyUrl(url, testRules, extra).kind;
+    t("listed pages browse at the scroll rate", () => {
       const r = Object.assign({ comics: { multiplier: 0.5, activitySeconds: 30 } }, testRules);
-      for (const c of [GB.classifyUrl("https://adult.example/v/1", r, {}), GB.classifyUrl("https://x.test/", r, { sites: { "x.test": true } })]) {
-        eq([c.kind, c.scrollKind, c.scroll], ["explicit", "site", { multiplier: 0.5, activitySeconds: 30 }]);
-      }
+      const c = GB.classifyUrl("https://adult.example/v/1", r);
+      eq([c.kind, c.scrollKind, c.scroll], ["explicit", "site", { multiplier: 0.5, activitySeconds: 30 }]);
     });
     t("listed domain + subdomain", () => eq([k("https://adult.example/v/1"), k("https://www.adult.example/")], ["explicit", "explicit"]));
     t("grouped domains flatten, notes skipped", () => eq(
@@ -104,8 +103,8 @@
     t("reddit listed sub (case-insensitive)", () => eq(k("https://www.reddit.com/r/listedsub/comments/x"), "explicit"));
     t("reddit unlisted sub / home", () => eq([k("https://reddit.com/r/other"), k("https://reddit.com/")], ["none", "none"]));
     t("x is per-post", () => eq(k("https://x.com/home"), "post"));
-    t("page override beats list", () => eq(k("https://adult.example/v/1", { pages: { "adult.example/v/1": false } }), "none"));
-    t("site override marks unlisted site", () => eq(k("https://youtube.com/watch", { sites: { "youtube.com": true } }), "explicit"));
+    t("no way to mark a site explicit by hand (old correction data is ignored)", () =>
+      eq([k("https://youtube.com/watch", { sites: { "youtube.com": true } }), k("https://youtube.com/watch", { pages: { "youtube.com/watch": true } })], ["none", "none"]));
     t("non-http pages ignored", () => eq(k("chrome://extensions"), "none"));
 
     // Video identity
@@ -239,7 +238,7 @@
       platforms: { reddit: { hosts: ["reddit.test"], match: "subreddit", autoDetectNsfw: true, subreddits: ["ListedOne"] } },
       ads: { containerSelectors: ["shreddit-ad-post", "shreddit-post[promoted]"] },
     };
-    const rc = (url, nsfwSubs) => GB.classifyUrl(url, redditRules, {}, { nsfwSubs });
+    const rc = (url, nsfwSubs) => GB.classifyUrl(url, redditRules, { nsfwSubs });
     t("NSFW subreddit: explicit with scroll credit", () => {
       const c = rc("https://www.reddit.test/r/SomeSub/comments/abc", { somesub: true });
       eq([c.kind, c.subreddit, c.scrollKind, c.scroll], ["explicit", "somesub", "reddit", { multiplier: 0.5, activitySeconds: 30 }]);
@@ -250,7 +249,7 @@
     t("reddit home and auto-detect off never count", () => {
       eq(rc("https://reddit.test/", { x: true }).kind, "none");
       const off = JSON.parse(JSON.stringify(redditRules)); off.platforms.reddit.autoDetectNsfw = false;
-      eq(GB.classifyUrl("https://reddit.test/r/newsub", off, {}, {}).checkSubreddit, undefined);
+      eq(GB.classifyUrl("https://reddit.test/r/newsub", off, {}).checkSubreddit, undefined);
     });
     t("GIF site behaves like a comic site", () => {
       const c = rc("https://www.gifs.test/watch/x", {});
@@ -306,7 +305,7 @@
         null));
     t("only listed sites get hover-preview checks", () => {
       const r = { comics: {}, domains: { tube: ["tube.test"] } };
-      eq([GB.classifyUrl("https://www.tube.test/v", r, {}).listedSite, GB.classifyUrl("https://x.test/", r, { sites: { "x.test": true } }).listedSite],
+      eq([GB.classifyUrl("https://www.tube.test/v", r).listedSite, GB.classifyUrl("https://x.test/", r).listedSite],
         [true, undefined]);
     });
     t("preview named like a thumbnail (mediabook / thumb)", () => {
@@ -353,11 +352,11 @@
       },
     };
     t("X: adult-flag platform gets browsing credit settings", () => {
-      const c = GB.classifyUrl("https://x.test/home", socialRules, {});
+      const c = GB.classifyUrl("https://x.test/home", socialRules);
       eq([c.kind, c.platform, c.scrollKind, c.scroll], ["post", "x", "x", { multiplier: 0.5, activitySeconds: 30 }]);
     });
     t("Discord: age-restricted channel counts, others and DMs don't", () => {
-      const d = (path, nsfwChannels) => GB.classifyUrl("https://discord.test" + path, socialRules, {}, { nsfwChannels });
+      const d = (path, nsfwChannels) => GB.classifyUrl("https://discord.test" + path, socialRules, { nsfwChannels });
       const yes = d("/channels/900/1001", { 1001: true });
       eq([yes.kind, yes.scrollKind, yes.channelId], ["explicit", "discord", "1001"]);
       eq(d("/channels/900/1002", { 1002: false }).kind, "none");
@@ -412,11 +411,9 @@
     // Comic sites
     const comicRules = { domains: ["tube.test"], comics: { multiplier: 0.5, activitySeconds: 30, domains: ["comics.test"] } };
     t("comic site classified as comic with its rate", () => {
-      const c = GB.classifyUrl("https://www.comics.test/comics/some_title", comicRules, {});
+      const c = GB.classifyUrl("https://www.comics.test/comics/some_title", comicRules);
       eq([c.kind, c.multiplier, c.activitySeconds], ["comic", 0.5, 30]);
     });
-    t("comic site override to not explicit still wins", () =>
-      eq(GB.classifyUrl("https://comics.test/x", comicRules, { sites: { "comics.test": false } }).kind, "none"));
     t("comic rate multiplies the bonus: 7-day streak 2x -> 1x", () => eq(GB.combinedMultiplier(7, 1, 0.5), 1));
     t("comic rate with no streak -> 0.5x; streak + event 3x -> 1.5x", () =>
       eq([GB.combinedMultiplier(1, 1, 0.5), GB.combinedMultiplier(7, 2, 0.5)], [0.5, 1.5]));
@@ -499,6 +496,16 @@
       GB.eventMultiplierFor("https://adult.example/x", testRules, "2026-12-26"),
       GB.eventMultiplierFor("https://other.example/x", testRules, "2026-12-25"),
     ], [2, 1, 1]));
+    t("eventFor names the event's domain (sent to the server)", () => eq([
+      (GB.eventFor("https://www.adult.example/x", testRules, "2026-12-25") || {}).domain,
+      GB.eventFor("https://adult.example/x", testRules, "2026-12-26"),
+    ], ["adult.example", null]));
+    t("server checks a named event's date itself", () => eq([
+      GB.eventMultiplierByDomain("adult.example", testRules, "2026-12-25"),
+      GB.eventMultiplierByDomain("adult.example", testRules, "2026-12-26"),
+      GB.eventMultiplierByDomain("made-up.example", testRules, "2026-12-25"),
+      GB.eventMultiplierByDomain(null, testRules, "2026-12-25"),
+    ], [2, 1, 1, 1]));
 
     // Terms
     t("keyword cleanup", () => eq(GB.cleanKeywords("The BIG Red-Head video, 4K!! (part 2)"), ["red", "head"]));

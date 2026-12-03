@@ -10,7 +10,7 @@
   <section id="gate" hidden>
     <h1>GBuddy</h1>
     <p>GBuddy tracks time spent watching explicit adult video. You must be 18 or older to use it.</p>
-    <p class="muted">This local version stores everything on this device only.</p>
+    <p class="muted">Your XP, level and display name are kept on the GBuddy server under a random ID, and you appear on the leaderboards (you can hide). What you watch stays on this device.</p>
     <button id="confirmAge" class="primary">I am 18 or older</button>
   </section>
 
@@ -45,6 +45,12 @@
   </section>
 
   <main id="app" hidden>
+    <nav class="tabs">
+      <button class="tab on" data-tab="goon">Goon</button>
+      <button class="tab" data-tab="board">🏆 Leaderboards</button>
+    </nav>
+
+    <div id="goonTab">
     <header>
       <div>
         <div class="name" id="displayName">Anonymous</div>
@@ -108,26 +114,50 @@
           <input type="checkbox" id="debugToggle">
           <span><b>Debug</b> <span class="muted small">show the XP rate you're earning right now</span></span>
         </label>
+        <div id="serverRow" hidden>
+          <label class="small">Server address
+            <div class="row"><input id="serverUrl" placeholder="https://…"><button id="saveServer">Set</button></div>
+          </label>
+          <div class="muted small">Empty = the normal GBuddy server. Each server has its own ID.</div>
+          <div class="small error-text" id="serverMsg"></div>
+        </div>
       </div>
       <div class="settings-block">
-        <div class="small"><b>Fix detection</b> for <span id="ovHost" class="muted">this page</span></div>
-        <p class="muted small">If this page is counted wrongly, mark it yourself. Auto uses the rules list.</p>
-        <div class="override">
-          <select id="ovScope">
-            <option value="page">This page</option>
-            <option value="site">Whole site</option>
-          </select>
-          <button data-ov="true">Explicit</button>
-          <button data-ov="false">Not explicit</button>
-          <button data-ov="null">Auto</button>
-        </div>
+        <div class="small"><b>Account</b> <span id="accStatus" class="muted"></span></div>
+        <p class="muted small">Your XP lives on the GBuddy server under a private ID (<span id="accId">none yet</span>),
+          never shown to anyone. Save your recovery code somewhere safe: it's the only way to keep your XP if you
+          reinstall or clear your browser.</p>
+        <label class="switch-row hide-row">
+          <input type="checkbox" id="showOnBoards">
+          <span><b>Show me on the leaderboards</b> <span class="muted small">off = you still earn XP and levels, privately</span></span>
+        </label>
+        <div class="row"><button id="copyRecovery">📋 Copy recovery code</button></div>
+        <details class="restore">
+          <summary class="small">Restore from a recovery code</summary>
+          <div class="row"><input id="restoreInput" placeholder="GB1-…"><button id="restoreBtn">Restore</button></div>
+          <div class="muted small">Switches this browser to that ID. The current ID's XP stays on its own code.</div>
+        </details>
+        <div class="small" id="accMsg"></div>
       </div>
       <label class="small">Display name (3–20 characters)
         <div class="row"><input id="nameInput" maxlength="20" placeholder="Anonymous"><button id="saveName">Save</button></div>
       </label>
+      <div class="small" id="nameMsg"></div>
       <p class="muted small">Today: <span id="today"></span> · Rules v<span id="rulesVersion"></span></p>
-      <button id="resetAll" class="link danger">Reset all local data</button>
+      <button id="resetAll" class="link danger">Reset everything (also deletes your XP on the server)</button>
+      <div class="small error-text" id="resetMsg"></div>
     </details>
+    </div>
+
+    <section id="boardTab" hidden>
+      <div class="seg">
+        <button class="on" data-board="level">⭐ Level</button>
+        <button data-board="time">⏱️ Time watched</button>
+      </div>
+      <div class="board-me" id="boardMe"></div>
+      <ol class="board" id="boardList"></ol>
+      <div class="muted small" id="boardNote"></div>
+    </section>
   </main>
   <script src="../lib/core.js"></script>
   <script src="popup.js"></script>

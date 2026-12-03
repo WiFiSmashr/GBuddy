@@ -4,11 +4,12 @@ Official GBuddy Repository
 
 ## !!! SATIRE PROJECT !!!
 
-## Local-only version (milestones 1–2)
+## Extension + server (milestones 1–3)
 
-This is the **local MVP**: Goon Button, explicit-video detection, XP and levels,
-streak bonus, live session tags and end-of-session summaries. There is **no server**:
-everything is stored in the extension's local storage and nothing leaves the device.
+The extension detects explicit playback and keeps sessions, tags and summaries on the device.
+Since milestone 3, **XP is decided by the GBuddy server** (see [Server](#server-milestone-3)): the
+extension sends only counts of seconds watched or browsed, never URLs, titles or sites.
+The XP the popup shows between heartbeats is a local estimate that the server's number replaces.
 
 ### Install (developer mode)
 
@@ -60,7 +61,7 @@ earns no video credit (the time still counts as browsing if you're active), and 
 Being inside a link is deliberately not a sign on its own: embedded posts such as Reddit
 crossposts sit inside links too. Settings are in `previews` in the rules file. This only applies to
 sites on the rules list's adult-site groups, not to Reddit, X, Bluesky, Tumblr, Discord, GIF sites
-(whose feeds autoplay muted videos) or sites marked by hand in Fix detection.
+(whose feeds autoplay muted videos).
 
 ### Ads never count
 
@@ -210,12 +211,105 @@ turns on after the user ticks "I understand" and clicks **Enable** (every time i
 - **Storage:** this device only (`chrome.storage.local`, `unlimitedStorage`), last 10 sessions,
   recorded in incognito too if allowed. Turning advanced stats off deletes all of it at once.
 
-### Testing detection on any site
+### What decides whether a page counts
 
-The popup's **This page** card shows whether the page counts and which rule matched. To correct
-a mistake, open **Settings → Fix detection** and pick **Explicit / Not explicit / Auto** (for
-this page or the whole site); corrections are stored locally.
-This also lets you test the whole loop on any video site before the real lists exist.
+Only the rules file and the sites' own signals (Reddit's NSFW flag, X's adult-content flag, Bluesky
+and Tumblr labels, Discord's age-restricted channels). There is no way for a user to mark a page or
+site as explicit. The popup's **This page** card shows whether the page counts and which rule
+matched. A site that is missing or wrongly listed is fixed in `extension/rules/rules.json`.
+
+### Server (milestone 3)
+
+A Cloudflare Worker with a D1 database, in `server/`. It stores only a random 10-digit ID, a hash
+of the device secret, the display name, total XP and daily totals.
+
+- **ID:** after the 18+ confirmation the extension asks the server for an ID and a secret. The secret
+  stays in the extension; the server keeps only its SHA-256 hash. Every call sends both over HTTPS.
+- **Recovery code:** Settings → Account → **Copy recovery code** (`GB1-<id>-<secret>`). Pasting it
+  under **Restore** in another browser or a fresh install brings the same ID and XP back.
+- **Heartbeats:** about once a minute the extension sends the seconds counted since the last one,
+  split into video (full rate) and browsing (half rate), plus the event domain if one is running.
+  The server credits at most the real time since the previous heartbeat (and at most 10 minutes in
+  one), applies the daily 24-hour cap, the streak from its own daily totals, and the event only on
+  its date, then answers with the totals. Each heartbeat carries a sequence number and a one-time
+  nonce from the server, so repeated or copied heartbeats are refused. Starting a session on
+  another device replaces the older session: only the newest one earns.
+- **Display names** are set on the server: 3–20 characters (letters, numbers, spaces, `_ - .`), a
+  basic word filter, and one change a week (clearing back to Anonymous is always allowed).
+- **New IDs** are limited to 10 per network per day. The network address is hashed with a secret
+  salt and kept only for that day.
+- **Reset everything** (Settings) deletes the ID's data on the server too, then makes a new ID.
+- **Offline:** seconds wait in the extension and are sent when the server is reachable again, still
+  limited to the real time since the last heartbeat that got through.
+
+### Leaderboards
+
+The popup has two tabs: **Goon** (everything above) and **🏆 Leaderboards**, with two all-time boards:
+
+- **⭐ Level:** ranked by XP (which decides the level). Rows show level and XP.
+- **⏱️ Time watched:** ranked by total counted time, independent of XP (streak and event bonuses
+  don't change it; browsing time counts as time, at its full length).
+
+Each board shows the top 100 (display name or "Anonymous", never IDs) and your own rank, even
+outside the top 100. Boards refresh about once a minute. Everyone with XP is listed by default;
+Settings → Account → **Show me on the leaderboards** off hides you from both boards while you keep
+earning XP and levels.
+
+While **Debug** is on, Settings shows **Server address**, to point the extension at another server.
+Each server address has its own ID.
+
+#### Run the server locally
+
+Needs Node.js. In PowerShell, from `server/`:
+
+```powershell
+npm.cmd install
+npm.cmd run db:local
+npm.cmd run dev
+```
+
+The API is then at `http://127.0.0.1:8787`. The extension uses the live server by default; to use
+the local one, turn on Debug and enter that address under Settings → Server address.
+`server/scripts/dev.cmd` does the same in one step.
+
+#### Deploy
+
+The live API is `https://gbuddy-api.gbuddy-server.workers.dev` (database `gbuddy` on Cloudflare D1).
+From `server/`, after `npx.cmd wrangler login`:
+
+```powershell
+npm.cmd run db:remote
+npm.cmd run deploy
+node scripts/smoke.mjs
+```
+
+`db:remote` applies new files in `migrations/`; `deploy` publishes the Worker; `smoke.mjs` checks the
+live server with a throwaway ID that it deletes. The `IP_SALT` secret is set once with
+`npx.cmd wrangler secret put IP_SALT`.
+
+#### Server tests
+
+Start the test server (`server/scripts/dev-test.cmd`: port 8788, a fresh database on each start,
+short limits), then run `npm.cmd test` in `server/`. It covers the API and also runs the real
+`background.js` with fake Chrome APIs against the server.
+
+#### API
+
+| Call | What it does |
+| --- | --- |
+| `POST /v1/register` | New ID and secret |
+| `GET /v1/me` | XP, level, today, streak, name |
+| `POST /v1/name` | Set or clear the display name |
+| `POST /v1/session/start`, `/v1/session/end` | Open or close the one active session |
+| `POST /v1/heartbeat` | Seconds since the last heartbeat; answers with the new totals |
+| `GET /v1/leaderboard?board=level\|time` | Top 100 of a board (no sign-in needed) |
+| `GET /v1/leaderboard/me` | Your rank on both boards |
+| `POST /v1/hidden` | Hide from or show on the leaderboards |
+| `POST /v1/delete` | Delete this ID and its data |
+| `GET /v1/rules` | The rules file |
+
+Everything except register, rules and the leaderboard list needs `Authorization: Bearer <id>.<secret>`. There is no call
+that adds XP directly.
 
 ### Files
 
@@ -224,7 +318,11 @@ This also lets you test the whole loop on any video site before the real lists e
 | `extension/manifest.json` | Manifest V3 config |
 | `extension/lib/core.js` | Pure shared logic: levels, streaks, multipliers, rule matching, keyword cleanup, summaries |
 | `extension/content.js` | Runs in every frame; watches video playback and reads title/tags/post text |
-| `extension/background.js` | Session, XP, daily totals, summaries and corrections (local stand-in for the server) |
+| `extension/background.js` | Sessions, summaries, live XP estimate, and the server link (ID, heartbeats) |
+| `server/src/index.js` | The API (Cloudflare Worker); uses `extension/lib/core.js` for the XP math |
+| `server/src/names.js` | Display-name checks |
+| `server/migrations/` | Database tables (D1) |
+| `server/test/` | API tests and the end-to-end extension test |
 | `extension/popup/` | Popup UI |
 | `extension/rules/rules.json` | Detection rules (domains, subreddits, per-platform tags/keywords, events). **Starter placeholders** |
 | `test/tests.html` | Logic tests; serve with `test/serve.ps1` and open `http://localhost:8765/test/tests.html` |

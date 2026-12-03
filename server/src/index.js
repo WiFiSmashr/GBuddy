@@ -1,0 +1,401 @@
+// GBuddy API (Cloudflare Worker + D1).
+//
+// The extension never uploads XP. It sends heartbeats: how many seconds of
+// counted playback (video) or browsing (scroll) it saw since the last one.
+// The server decides what that's worth with its own clock and the same XP
+// math as the extension (extension/lib/core.js), and keeps the totals.
+//
+// Identity: POST /v1/register gives a random 10-digit ID and a secret. Every
+// other call sends "Authorization: Bearer <id>.<secret>" over HTTPS; only a
+// SHA-256 hash of the secret is stored, so a database leak doesn't let anyone
+// act as a user. Heartbeats also carry a sequence number and a one-time nonce
+// from the server, so a copied or repeated heartbeat is refused.
+
+import GB from "../../extension/lib/core.js";
+import rules from "../../extension/rules/rules.json";
+import { checkDisplayName } from "./names.js";
+
+const MAX_BODY_BYTES = 8192;
+const MAX_PARTS = 20;
+
+// ---------- helpers ----------
+
+function json(data, status = 200, extra = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra },
+  });
+}
+
+function fail(status, error, message, extra) {
+  return json(Object.assign({ error, message }, extra || {}), status);
+}
+
+function num(env, key, fallback) {
+  const v = Number(env[key]);
+  return Number.isFinite(v) ? v : fallback;
+}
+
+function b64url(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function randomToken(bytes = 32) {
+  return b64url(crypto.getRandomValues(new Uint8Array(bytes)));
+}
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Same-length string compare that doesn't stop at the first difference.
+function safeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+// Random 10-digit ID that doesn't start with 0, so IDs can't be counted or guessed in order.
+function randomId() {
+  const n = crypto.getRandomValues(new Uint32Array(2));
+  const big = (BigInt(n[0]) << 32n) | BigInt(n[1]);
+  return String(1000000000n + (big % 9000000000n));
+}
+
+async function readBody(req) {
+  const len = Number(req.headers.get("content-length") || 0);
+  if (len > MAX_BODY_BYTES) return { error: fail(413, "too_large", "Request too large.") };
+  const text = await req.text();
+  if (text.length > MAX_BODY_BYTES) return { error: fail(413, "too_large", "Request too large.") };
+  if (!text) return { body: {} };
+  try {
+    const body = JSON.parse(text);
+    return { body: body && typeof body === "object" ? body : {} };
+  } catch (e) {
+    return { error: fail(400, "bad_json", "Body must be JSON.") };
+  }
+}
+
+async function authUser(req, env) {
+  const m = /^Bearer (\d{10})\.([A-Za-z0-9_-]{20,100})$/.exec(req.headers.get("authorization") || "");
+  if (!m) return null;
+  const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(m[1]).first();
+  if (!user) return null;
+  return safeEqual(await sha256Hex(m[2]), user.secret_hash) ? user : null;
+}
+
+// Last 8 days of totals as { "YYYY-MM-DD": { seconds, xp } }: enough for the
+// 7-day streak and today's cap.
+async function recentDays(env, userId, today) {
+  let from = today;
+  for (let i = 0; i < 8; i++) from = GB.prevDayKey(from);
+  const { results } = await env.DB.prepare("SELECT day, seconds, xp FROM days WHERE user_id = ? AND day > ? AND day <= ?")
+    .bind(userId, from, today)
+    .all();
+  const days = {};
+  for (const r of results) days[r.day] = { seconds: r.seconds, xp: r.xp };
+  return days;
+}
+
+function profileOf(user, days, today, env) {
+  const cooldownMs = num(env, "NAME_COOLDOWN_DAYS", 7) * 86400000;
+  return {
+    id: user.id,
+    displayName: user.display_name || null,
+    xp: user.xp,
+    level: GB.levelForXp(user.xp),
+    today: days[today] || { seconds: 0, xp: 0 },
+    day: today,
+    streak: GB.currentStreak(days, today),
+    streakDay: GB.streakDayFor(days, today),
+    hidden: !!user.hidden,
+    seconds: user.seconds || 0, // all-time counted time (the time leaderboard)
+    nameChangeAllowedAt: user.name_changed_at ? user.name_changed_at + cooldownMs : 0,
+    session: user.session_id || null,
+  };
+}
+
+// ---------- routes ----------
+
+async function register(req, env) {
+  const today = GB.dayKey(Date.now());
+  const ip = req.headers.get("cf-connecting-ip") || "local";
+  const key = await sha256Hex((env.IP_SALT || "gbuddy-dev-salt") + "|" + today + "|" + ip);
+  const limit = num(env, "REGISTER_LIMIT_PER_DAY", 10);
+  const row = await env.DB.prepare("SELECT count FROM register_limits WHERE key = ? AND day = ?").bind(key, today).first();
+  if (row && row.count >= limit) return fail(429, "register_limit", "Too many new IDs from this network today. Try again tomorrow.");
+
+  const secret = randomToken(32);
+  const hash = await sha256Hex(secret);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const id = randomId();
+    const res = await env.DB.prepare("INSERT OR IGNORE INTO users (id, secret_hash, created_at) VALUES (?, ?, ?)")
+      .bind(id, hash, Date.now())
+      .run();
+    if (res.meta.changes === 1) {
+      await env.DB.batch([
+        env.DB.prepare(
+          "INSERT INTO register_limits (key, day, count) VALUES (?, ?, 1) ON CONFLICT (key, day) DO UPDATE SET count = count + 1"
+        ).bind(key, today),
+        env.DB.prepare("DELETE FROM register_limits WHERE day < ?").bind(today),
+      ]);
+      return json({ id, secret }, 201);
+    }
+  }
+  return fail(500, "id_failed", "Couldn't pick a free ID. Try again.");
+}
+
+async function me(user, env) {
+  const today = GB.dayKey(Date.now());
+  return json(profileOf(user, await recentDays(env, user.id, today), today, env));
+}
+
+async function setName(user, body, env) {
+  const now = Date.now();
+  // Clearing the name (back to "Anonymous") is always allowed.
+  if (body.name === null || String(body.name || "").trim() === "") {
+    await env.DB.prepare("UPDATE users SET display_name = NULL WHERE id = ?").bind(user.id).run();
+    user.display_name = null;
+    return me(user, env);
+  }
+  const checked = checkDisplayName(body.name);
+  if (checked.error) return fail(400, "bad_name", checked.error);
+  if (checked.name === user.display_name) return me(user, env);
+  const cooldownMs = num(env, "NAME_COOLDOWN_DAYS", 7) * 86400000;
+  if (user.name_changed_at && now - user.name_changed_at < cooldownMs) {
+    const at = user.name_changed_at + cooldownMs;
+    return fail(429, "name_cooldown", "You can change your name again on " + new Date(at).toUTCString().slice(0, 16) + ".", {
+      allowedAt: at,
+    });
+  }
+  await env.DB.prepare("UPDATE users SET display_name = ?, name_changed_at = ? WHERE id = ?").bind(checked.name, now, user.id).run();
+  user.display_name = checked.name;
+  user.name_changed_at = now;
+  return me(user, env);
+}
+
+// A new session replaces any older one: only the newest session earns.
+async function startSession(user, env) {
+  const id = randomToken(12);
+  const nonce = randomToken(16);
+  const now = Date.now();
+  await env.DB.prepare("UPDATE users SET session_id = ?, session_seq = 0, session_nonce = ?, last_hb_at = ? WHERE id = ?")
+    .bind(id, nonce, now, user.id)
+    .run();
+  return json({ session: id, seq: 0, nonce });
+}
+
+async function endSession(user, body, env) {
+  await env.DB.prepare(
+    "UPDATE users SET session_id = NULL, session_seq = 0, session_nonce = NULL, last_hb_at = NULL WHERE id = ? AND session_id = ?"
+  )
+    .bind(user.id, String(body.session || ""))
+    .run();
+  return json({ ok: true });
+}
+
+// Body: { session, seq, nonce, parts: [{ kind: "video"|"scroll", event?: domain, seconds }] }
+async function heartbeat(user, body, env) {
+  const now = Date.now();
+  if (!user.session_id || body.session !== user.session_id) {
+    return fail(409, "no_session", "That session isn't active (a newer one replaced it, or it ended).");
+  }
+  if (body.seq !== user.session_seq + 1 || !safeEqual(String(body.nonce || ""), user.session_nonce || "")) {
+    return fail(409, "out_of_sync", "Heartbeat out of order or repeated.");
+  }
+  const elapsed = (now - user.last_hb_at) / 1000;
+  const minGap = num(env, "MIN_HEARTBEAT_SECONDS", 15);
+  if (elapsed < minGap) {
+    return fail(429, "too_soon", "Heartbeats must be at least " + minGap + " s apart.", { retryIn: Math.ceil(minGap - elapsed) });
+  }
+
+  // Validate what the extension says it saw.
+  const parts = Array.isArray(body.parts) ? body.parts.slice(0, MAX_PARTS) : [];
+  const clean = [];
+  let claimed = 0;
+  for (const p of parts) {
+    const seconds = Number(p && p.seconds);
+    if (!Number.isFinite(seconds) || seconds <= 0) continue;
+    const kind = p.kind === "scroll" ? "scroll" : p.kind === "video" ? "video" : null;
+    if (!kind) continue;
+    clean.push({ kind, event: typeof p.event === "string" ? p.event.slice(0, 100) : null, seconds });
+    claimed += seconds;
+  }
+
+  // Never more than 1 second per real second since the last heartbeat (one
+  // active session per ID, so this holds across tabs and devices), and never
+  // more than one heartbeat's maximum.
+  const allowed = Math.min(claimed, elapsed, num(env, "MAX_HEARTBEAT_SECONDS", 600));
+  const scale = claimed > 0 ? allowed / claimed : 0;
+
+  const today = GB.dayKey(now);
+  const days = await recentDays(env, user.id, today);
+  const streakDay = GB.streakDayFor(days, today);
+  const scrollRate = (rules.comics && rules.comics.multiplier) || 0.5;
+  let daySeconds = (days[today] && days[today].seconds) || 0;
+  let gainedSeconds = 0;
+  let gainedXp = 0;
+  for (const p of clean) {
+    const rate = p.kind === "scroll" ? scrollRate : 1;
+    const eventMult = GB.eventMultiplierByDomain(p.event, rules, today);
+    const got = GB.creditXp(p.seconds * scale, daySeconds, GB.combinedMultiplier(streakDay, eventMult, rate));
+    daySeconds += got.seconds;
+    gainedSeconds += got.seconds;
+    gainedXp += got.xp;
+  }
+
+  const nonce = randomToken(16);
+  // Only applies if nobody else used this seq/nonce in the meantime.
+  const upd = await env.DB.prepare(
+    "UPDATE users SET session_seq = ?, session_nonce = ?, last_hb_at = ?, xp = xp + ?, seconds = seconds + ? " +
+      "WHERE id = ? AND session_id = ? AND session_seq = ? AND session_nonce = ?"
+  )
+    .bind(body.seq, nonce, now, gainedXp, gainedSeconds, user.id, user.session_id, user.session_seq, user.session_nonce)
+    .run();
+  if (upd.meta.changes !== 1) return fail(409, "out_of_sync", "Heartbeat out of order or repeated.");
+  if (gainedSeconds > 0 || gainedXp > 0) {
+    await env.DB.prepare(
+      "INSERT INTO days (user_id, day, seconds, xp) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT (user_id, day) DO UPDATE SET seconds = seconds + excluded.seconds, xp = xp + excluded.xp"
+    )
+      .bind(user.id, today, gainedSeconds, gainedXp)
+      .run();
+  }
+  const t = days[today] || { seconds: 0, xp: 0 };
+  days[today] = { seconds: t.seconds + gainedSeconds, xp: t.xp + gainedXp };
+  user.xp += gainedXp;
+  user.session_seq = body.seq;
+  return json(
+    Object.assign(profileOf(user, days, today, env), {
+      seq: body.seq,
+      nonce,
+      claimed,
+      credited: gainedSeconds,
+      gained: gainedXp,
+    })
+  );
+}
+
+// ---------- leaderboards ----------
+//
+// Two all-time boards: "level" (ordered by XP, which decides the level) and
+// "time" (total counted time, independent of XP). Hidden users and users
+// with nothing yet are left out. Rows show rank, display name (or
+// "Anonymous"), level, XP and time; IDs are never included.
+
+const BOARDS = {
+  level: { col: "xp" },
+  time: { col: "seconds" },
+};
+const BOARD_SIZE = 100;
+const boardCache = new Map(); // board -> { at, body }: per server instance, saves database reads
+
+async function leaderboard(url, env) {
+  const name = url.searchParams.get("board") || "level";
+  const board = BOARDS[name];
+  if (!board) return fail(400, "bad_board", "Board must be level or time.");
+  const ttl = num(env, "LEADERBOARD_CACHE_SECONDS", 60) * 1000;
+  const cached = boardCache.get(name);
+  if (cached && Date.now() - cached.at < ttl) return json(cached.body, 200, { "cache-control": "public, max-age=60" });
+  const { results } = await env.DB.prepare(
+    `SELECT display_name, xp, seconds FROM users WHERE hidden = 0 AND ${board.col} > 0 ` +
+      `ORDER BY ${board.col} DESC, created_at ASC LIMIT ?`
+  )
+    .bind(BOARD_SIZE)
+    .all();
+  const body = {
+    board: name,
+    updatedAt: Date.now(),
+    rows: results.map((r, i) => ({
+      rank: i + 1,
+      name: r.display_name || "Anonymous",
+      level: GB.levelForXp(r.xp),
+      xp: r.xp,
+      seconds: r.seconds,
+    })),
+  };
+  boardCache.set(name, { at: Date.now(), body });
+  return json(body, 200, { "cache-control": "public, max-age=60" });
+}
+
+// The caller's own place on both boards (rank 0 = not on that board).
+async function myRanks(user, env) {
+  const out = { hidden: !!user.hidden };
+  for (const [name, b] of Object.entries(BOARDS)) {
+    const mine = user[b.col] || 0;
+    const total = await env.DB.prepare(`SELECT COUNT(*) AS n FROM users WHERE hidden = 0 AND ${b.col} > 0`).first();
+    let rank = 0;
+    if (!user.hidden && mine > 0) {
+      const ahead = await env.DB.prepare(
+        `SELECT COUNT(*) AS n FROM users WHERE hidden = 0 AND (${b.col} > ? OR (${b.col} = ? AND created_at < ?))`
+      )
+        .bind(mine, mine, user.created_at)
+        .first();
+      rank = ahead.n + 1;
+    }
+    out[name] = { rank, of: total.n, xp: user.xp, level: GB.levelForXp(user.xp), seconds: user.seconds || 0 };
+  }
+  return json(out);
+}
+
+async function setHidden(user, body, env) {
+  const hidden = body.hidden ? 1 : 0;
+  await env.DB.prepare("UPDATE users SET hidden = ? WHERE id = ?").bind(hidden, user.id).run();
+  user.hidden = hidden;
+  boardCache.clear(); // show the change right away on this instance
+  return me(user, env);
+}
+
+async function deleteMe(user, env) {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM days WHERE user_id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(user.id),
+  ]);
+  return json({ deleted: true });
+}
+
+// ---------- router ----------
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    try {
+      if (req.method === "GET" && path === "/") return new Response("GBuddy API\n", { headers: { "content-type": "text/plain" } });
+      if (req.method === "GET" && path === "/v1/rules") {
+        return json(rules, 200, { "cache-control": "public, max-age=300" });
+      }
+      if (req.method === "POST" && path === "/v1/register") return register(req, env);
+      if (req.method === "GET" && path === "/v1/leaderboard") return leaderboard(url, env);
+
+      const routes = {
+        "GET /v1/me": (u) => me(u, env),
+        "POST /v1/name": (u, b) => setName(u, b, env),
+        "POST /v1/session/start": (u) => startSession(u, env),
+        "POST /v1/session/end": (u, b) => endSession(u, b, env),
+        "POST /v1/heartbeat": (u, b) => heartbeat(u, b, env),
+        "POST /v1/delete": (u) => deleteMe(u, env),
+        "GET /v1/leaderboard/me": (u) => myRanks(u, env),
+        "POST /v1/hidden": (u, b) => setHidden(u, b, env),
+      };
+      const route = routes[req.method + " " + path];
+      if (!route) return fail(404, "not_found", "No such endpoint.");
+      let body = {};
+      if (req.method === "POST") {
+        const r = await readBody(req);
+        if (r.error) return r.error;
+        body = r.body;
+      }
+      const user = await authUser(req, env);
+      if (!user) return fail(401, "unauthorized", "Unknown ID or wrong secret.");
+      return await route(user, body);
+    } catch (e) {
+      console.error(e && e.stack ? e.stack : e);
+      return fail(500, "server_error", "Something went wrong on the server.");
+    }
+  },
+};
