@@ -62,6 +62,12 @@
     "embedHosts": [],
     "containerSelectors": ["shreddit-ad-post", "shreddit-post[promoted]", ".promotedlink", "[data-promoted='true']"]
   },
+  "previews": {
+    "_note": "Hover previews on adult sites' listing pages never earn video credit (that time counts as browsing). A playing video is a preview if it or a nearby container is named with one of nameWords, or it's muted, has no controls, is narrower than maxWidth px and loops or lasts at most maxSeconds. (Being inside a link is not a sign: Reddit crossposts sit in links too.) Applies to sites in the `domains` groups only (not Reddit, X, Bluesky, Tumblr, Discord, GIF sites, or sites marked by hand).",
+    "nameWords": ["preview", "previews", "thumb", "thumbs", "thumbnail", "thumbnails", "mediabook", "teaser", "hover"],
+    "maxWidth": 480,
+    "maxSeconds": 30
+  },
   "gifs": {
     "_note": "GIF sites: GIFs count like comic sites (same multiplier and scroll window as `comics`). A clip that is a real video (videoRule: has sound, or at least minSeconds long) counts at the full video rate, on the site and in its players embedded in counted pages.",
     "videoRule": { "audioMeansVideo": true, "minSeconds": 60 },

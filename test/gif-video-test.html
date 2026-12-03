@@ -25,7 +25,7 @@
       if (m.type === "classify") {
         return where === "embed"
           ? { kind: "gifEmbed", rule: "GIF site embed", videoRule, ads: { hosts: [] }, tagLabels: [], siteTagSelectors: {} }
-          : { kind: "comic", scrollKind: "gif", rule: "GIF site test", multiplier: 0.5, activitySeconds: 30, videoRule,
+          : { kind: "comic", scrollKind: "gif", rule: "GIF site test", multiplier: 0.5, activitySeconds: 1, videoRule,
               ads: { hosts: [] }, tagLabels: [], siteTagSelectors: {} };
       }
       if (m.type === "tick") ticks.push(m);
@@ -45,17 +45,20 @@
       await new Promise((r) => setTimeout(r, 3500));
       const video = ticks.filter((t) => t.gifVideo).length;
       const scroll = ticks.filter((t) => t.scroll).length;
+      // A playing GIF counts at the GIF rate with no input (activity window here is only 1 s).
+      const gifPlaying = ticks.filter((t) => t.gifPlaying).length;
       // Before the video is confirmed playing (first second), the page may count as browsing;
       // once the video counts, no more scroll ticks.
       const firstVideo = ticks.findIndex((t) => t.gifVideo);
       const scrollAfterVideo = firstVideo < 0 ? 0 : ticks.slice(firstVideo).filter((t) => t.scroll).length;
       const expect = {
-        "site/gif": video === 0 && scroll >= 2,
-        "site/video": video >= 2 && scrollAfterVideo === 0,
-        "embed/gif": video === 0 && scroll === 0,
-        "embed/video": video >= 2 && scroll === 0,
+        // ticks only start ~1.5 s in (a video needs two samples), so >= 2 in 3.5 s, all past the 1 s activity window
+        "site/gif": video === 0 && gifPlaying >= 2,
+        "site/video": video >= 2 && scrollAfterVideo === 0 && gifPlaying === 0,
+        "embed/gif": video === 0 && gifPlaying >= 2 && scroll === 0,
+        "embed/video": video >= 2 && scroll === 0 && gifPlaying === 0,
       }[where + "/" + clip];
-      const res = { where, clip, videoTicks: video, scrollTicks: scroll, match: (ticks[0] || {}).match };
+      const res = { where, clip, videoTicks: video, gifPlayingTicks: gifPlaying, scrollTicks: scroll, match: (ticks[ticks.length - 1] || {}).match };
       document.getElementById("out").textContent = (expect ? "PASS " : "FAIL ") + JSON.stringify(res);
       document.title = (expect ? "PASS " : "FAIL ") + where + "/" + clip;
     })();

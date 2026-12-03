@@ -1,0 +1,9 @@
+{
+  "_note": "Made-up sample shaped like the GIF site's clip data (hasAudio/duration/urls). Not real data.",
+  "gifs": [
+    { "id": "soundclipname", "hasAudio": true, "duration": 12.5,
+      "urls": { "hd": "https://media.example/SoundClipName.mp4", "silent": "https://media.example/SoundClipName-silent.mp4" } },
+    { "id": "silentclipname", "hasAudio": false, "duration": 8,
+      "urls": { "hd": "https://media.example/SilentClipName.mp4" } }
+  ]
+}

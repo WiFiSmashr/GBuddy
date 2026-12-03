@@ -128,6 +128,7 @@ async function classifyTab(url, isTop, frameUrl) {
     tagLabels: r.tagLabels || [],
     siteTagSelectors: r.siteTagSelectors || {},
     ads: r.ads || {},
+    previews: r.previews || {},
     advanced: !!state.profile.advancedStats,
   };
   if (c.kind === "comic") {
@@ -142,6 +143,7 @@ async function classifyTab(url, isTop, frameUrl) {
   }
   if (c.subreddit) out.subreddit = c.subreddit;
   if (c.channelId) out.channelId = c.channelId;
+  if (c.listedSite) out.listedSite = true; // a site on the rules list (hover-preview checks apply)
   if (c.checkSubreddit) {
     out.checkSubreddit = c.checkSubreddit;
     out.redditPlatform = (r.platforms && r.platforms.reddit) || {};
@@ -461,19 +463,28 @@ async function creditTick(msg, sender) {
       return { counted: false, why: "ad: " + adReason };
     }
     const embed = GB.scrollEmbedKind(sender.url, tab.url, rules);
-    // A GIF site embed only ever sends its real videos; anything else from an embed is refused.
-    if (embed && !(embed === "gif" && msg.gifVideo === true)) return { counted: false, why: "embed counts as scrolling" };
+    // A GIF site embed only sends its real videos (full rate) or a playing GIF
+    // (GIF rate); anything else from an embed is refused.
+    if (embed && !(embed === "gif" && (msg.gifVideo === true || msg.gifPlaying === true))) {
+      return { counted: false, why: "embed counts as scrolling" };
+    }
     if (embed) gifEmbed = true;
   }
   const c = await classifyTab(tab.url, true);
   if (c.kind === "none") return { counted: false, why: c.rule };
+  const onGifSite = c.kind === "comic" && c.scrollKind === "gif";
   // A real video on a GIF site (or in its embedded player) earns the full video rate.
-  const gifVideo = msg.gifVideo === true && (gifEmbed || (c.kind === "comic" && c.scrollKind === "gif"));
+  const gifVideo = msg.gifVideo === true && (gifEmbed || onGifSite);
+  // A GIF playing on a GIF site (or in its embedded player, on a page that
+  // counts) earns the GIF rate with no scroll/input needed.
+  const gifPlaying = !gifVideo && msg.gifPlaying === true && (gifEmbed || onGifSite);
   // Scroll credit only where the page allows it (comic/GIF sites, NSFW subreddits).
-  const isScroll = !gifVideo && (c.kind === "comic" || (msg.scroll === true && !!c.scroll));
+  const isScroll = !gifVideo && (gifPlaying || c.kind === "comic" || (msg.scroll === true && !!c.scroll));
   if (msg.scroll === true && !isScroll) return { counted: false, why: "scrolling doesn't count here" };
-  const scrollKind = isScroll ? c.scrollKind || "comic" : null;
-  const scrollRate = isScroll ? (c.scroll ? c.scroll.multiplier : c.multiplier) : 1;
+  const scrollKind = gifPlaying ? "gif" : isScroll ? c.scrollKind || "comic" : null;
+  const scrollRate = isScroll
+    ? (c.scroll ? c.scroll.multiplier : c.multiplier) || (rules.comics && rules.comics.multiplier) || 0.5
+    : 1;
 
   // Wall-clock credit: never more than 1 s per real second, across all tabs.
   const now = Date.now();
@@ -497,6 +508,8 @@ async function creditTick(msg, sender) {
     tabId: tab.id,
     mode: gifVideo
       ? "GIF-site video"
+      : gifPlaying
+      ? "GIF playing" + (gifEmbed ? " (embedded)" : "")
       : isScroll
       ? ({ reddit: "subreddit", site: "site", gif: "GIF site", comic: "comic", x: "X adult post", bluesky: "Bluesky labeled post", tumblr: "Tumblr labeled post", discord: "Discord channel" }[scrollKind] ||
           scrollKind) + " browsing"
@@ -586,10 +599,14 @@ async function popupState() {
         return null;
       })(),
       lastMatch: tabMatch.get(tab.id) || null,
-      // An ad skipped in the last 6 s on this tab.
+      // An ad or hover preview skipped in the last 6 s on this tab.
       adSkip: (() => {
         const a = tabAd.get(tab.id);
         return a && Date.now() - a.at < 6000 ? a.reason : null;
+      })(),
+      skipKind: (() => {
+        const a = tabAd.get(tab.id);
+        return a && Date.now() - a.at < 6000 ? a.kind : null;
       })(),
       pageOverride: state.overrides.pages[GB.normalizePageKey(tab.url)],
       siteOverride: state.overrides.sites[host],
@@ -669,7 +686,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return true;
       }
       case "adSeen":
-        if (sender.tab) tabAd.set(sender.tab.id, { at: Date.now(), reason: String(msg.reason || "ad") });
+        if (sender.tab) {
+          tabAd.set(sender.tab.id, { at: Date.now(), reason: String(msg.reason || "ad"), kind: msg.kind === "preview" ? "preview" : "ad" });
+        }
         return true;
       case "pageMeta":
         if (sender.tab) tabMeta.set(sender.tab.id, { title: msg.title, tags: msg.tags });

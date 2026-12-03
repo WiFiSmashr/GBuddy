@@ -16,7 +16,8 @@
   </shreddit-post>
   <shreddit-post permalink="/r/testsub/comments/1/crosspost/" post-title="Crosspost wrapper">
     <shreddit-post permalink="/r/originalsub/comments/9/original_post/" post-title="Original post title">
-      <fake-player id="xpPlayer"></fake-player>
+      <!-- the embedded crosspost card links to the original post -->
+      <a href="/r/originalsub/comments/9/original_post/"><fake-player id="xpPlayer"></fake-player></a>
     </shreddit-post>
   </shreddit-post>
   <script>
@@ -29,7 +30,13 @@
     window.ticks = [];
     window.ads = [];
     window.chrome = { runtime: { sendMessage: async (m) => {
-      if (m.type === "classify") return { kind: "explicit", rule: "reddit: NSFW r/testsub", subreddit: "testsub", scrollKind: "reddit",
+      // ?as=site: the page treated as a listed adult site (hover-preview checks on), the
+      // situation where the crosspost used to be mistaken for a preview.
+      if (m.type === "classify") return new URLSearchParams(location.search).get("as") === "site"
+        ? { kind: "explicit", rule: "listed domain test", scrollKind: "site", listedSite: true, previews: {},
+            scroll: { multiplier: 0.5, activitySeconds: 30 }, tagLabels: [], siteTagSelectors: {},
+            ads: { hosts: [], containerSelectors: ["shreddit-ad-post", "shreddit-post[promoted]"] } }
+        : { kind: "explicit", rule: "reddit: NSFW r/testsub", subreddit: "testsub", scrollKind: "reddit",
         scroll: { multiplier: 0.5, activitySeconds: 30 }, tagLabels: [], siteTagSelectors: {},
         ads: { hosts: [], containerSelectors: ["shreddit-ad-post", "shreddit-post[promoted]"] } };
       if (m.type === "tick") ticks.push(m);
@@ -54,8 +61,11 @@
       const vt = ticks.filter((t) => !t.scroll);
       const t0 = vt[0] || {};
       const res = { videoTicks: vt.length, title: t0.title, url: t0.url, adsSkipped: ads };
-      const pass = vt.length >= 2 && t0.title === "Original post title" && /\/r\/originalsub\/comments\/9\//.test(t0.url || "")
-        && ads.includes("promoted post") && !vt.some((t) => /promo/.test(t.url));
+      const asSite = new URLSearchParams(location.search).get("as") === "site";
+      const pass = asSite
+        ? vt.length >= 2 && ads.includes("promoted post") // crosspost counts even with preview checks on
+        : vt.length >= 2 && t0.title === "Original post title" && /\/r\/originalsub\/comments\/9\//.test(t0.url || "")
+          && ads.includes("promoted post") && !vt.some((t) => /promo/.test(t.url));
       document.getElementById("out").textContent = (pass ? "PASS " : "FAIL ") + JSON.stringify(res);
       document.title = pass ? "PASS" : "FAIL";
     })();

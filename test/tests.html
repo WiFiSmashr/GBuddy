@@ -298,6 +298,42 @@
       eq(GB.videoAdReason(v, "https://reddit.test/r/x", redditRules), "promoted post");
     });
 
+    // Hover previews (listed adult sites)
+    const pv = (html) => { const w = document.createElement("div"); w.innerHTML = html; lab.append(w); return w.querySelector("video"); };
+    const site = "https://www.tube.test/videos?page=2";
+    t("a video inside a link is not a preview by itself (e.g. Reddit crosspost embeds)", () =>
+      eq(GB.videoPreviewReason(pv(`<a href="https://www.tube.test/r/sub/comments/9/"><video style="width:600px;height:340px;display:block"></video></a>`), site, {}),
+        null));
+    t("only listed sites get hover-preview checks", () => {
+      const r = { comics: {}, domains: { tube: ["tube.test"] } };
+      eq([GB.classifyUrl("https://www.tube.test/v", r, {}).listedSite, GB.classifyUrl("https://x.test/", r, { sites: { "x.test": true } }).listedSite],
+        [true, undefined]);
+    });
+    t("preview named like a thumbnail (mediabook / thumb)", () => {
+      eq(GB.videoPreviewReason(pv(`<div class="phimage"><div class="mediabook-container"><video style="width:600px;height:340px;display:block"></video></div></div>`), site, {}),
+        "thumbnail preview (mediabook)");
+      eq(/thumbnail preview/.test(GB.videoPreviewReason(pv(`<div id="videoThumb12"><video style="width:600px;display:block"></video></div>`), site, {})), true);
+    });
+    t("small muted looping clip is a preview", () => {
+      const v = pv(`<div><video muted loop style="width:320px;height:180px;display:block"></video></div>`);
+      v.muted = true;
+      eq(GB.videoPreviewReason(v, site, {}), "small muted looping clip");
+    });
+    t("main player is not a preview (large, with sound, not in a link)", () => {
+      const v = pv(`<div id="player" class="mgp_container"><video style="width:960px;height:540px;display:block"></video></div>`);
+      eq(GB.videoPreviewReason(v, site, {}), null);
+    });
+    t("small player with sound or controls is not a preview", () => {
+      const a = pv(`<div><video loop style="width:320px;height:180px;display:block"></video></div>`); // not muted
+      const b = pv(`<div><video muted loop controls style="width:320px;height:180px;display:block"></video></div>`);
+      b.muted = true;
+      eq([GB.videoPreviewReason(a, site, {}), GB.videoPreviewReason(b, site, {})], [null, null]);
+    });
+    t("rules file can change preview settings", () => {
+      const v = pv(`<div class="clip-box"><video style="width:600px;display:block"></video></div>`);
+      eq(/clip/.test(GB.videoPreviewReason(v, site, { previews: { nameWords: ["clip"] } }) || ""), true);
+    });
+
     // GIF sites: GIF or video?
     const clip = (o) => Object.assign({ duration: 8, webkitAudioDecodedByteCount: 0 }, o);
     t("short silent clip is a GIF", () => eq(GB.gifClipIsVideo(clip({}), {}), null));
@@ -328,6 +364,24 @@
       eq(d("/channels/900/1003", {}).checkChannel, "1003");
       eq(d("/channels/@me/1004", { 1004: true }).kind, "none");
       eq(d("/app", {}).kind, "none");
+    });
+
+    // GIF sites: the site's own clip data (hasAudio / duration)
+    const mutedClip = { duration: 8, webkitAudioDecodedByteCount: 0 }; // muted: no sound decoded
+    t("site data hasAudio makes a muted clip a video", () =>
+      eq(GB.gifClipIsVideo(mutedClip, {}, { hasAudio: true, duration: 8 }), "has sound (site data)"));
+    t("site data long clip is a video", () =>
+      eq(GB.gifClipIsVideo(mutedClip, {}, { hasAudio: false, duration: 90 }), "60 s or longer (site data)"));
+    t("site data says silent and short: a GIF, even if the player reports otherwise", () =>
+      eq(GB.gifClipIsVideo({ duration: Infinity, webkitAudioDecodedByteCount: 50 }, {}, { hasAudio: false, duration: 8 }), null));
+    t("no site data: falls back to decoded sound", () =>
+      eq([GB.gifClipIsVideo(mutedClip, {}, null), GB.gifClipIsVideo({ duration: 8, webkitAudioDecodedByteCount: 9 }, {}, null)], [null, "has sound"]));
+    t("clip names from file names and page addresses", () => {
+      eq([GB.gifClipName("https://media.example/SomeClipName-silent.mp4"), GB.gifClipName("https://media.example/SomeClipName.mp4?x=1"),
+        GB.gifClipName("https://media.example/SomeClipName-mobile.mp4"), GB.gifClipName("blob:https://x/123")],
+        ["someclipname", "someclipname", "someclipname", null]);
+      eq([GB.gifClipIdFromUrl("https://www.example.com/ifr/someclipname?autoplay=1"), GB.gifClipIdFromUrl("https://www.example.com/watch/SomeClipName")],
+        ["someclipname", "someclipname"]);
     });
 
     // Reddit NSFW: page signals and Reddit's reply

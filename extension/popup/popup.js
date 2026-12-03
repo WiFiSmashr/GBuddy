@@ -89,7 +89,11 @@ function render(v) {
     $("platformNote").hidden = !pg.disclaimer;
     $("platformNote").textContent = pg.disclaimer ? "ℹ️ " + pg.disclaimer : "";
     $("adNote").hidden = !pg.adSkip;
-    $("adNote").textContent = pg.adSkip ? "🚫 Ad playing, not counted (" + pg.adSkip + ")" : "";
+    $("adNote").textContent = !pg.adSkip
+      ? ""
+      : pg.skipKind === "preview"
+      ? "⏭️ Hover preview playing, not counted as a video (" + pg.adSkip + ")"
+      : "🚫 Ad playing, not counted (" + pg.adSkip + ")";
     $("ovHost").textContent = pg.host || "this page";
     const scope = $("ovScope").value;
     const cur = scope === "site" ? pg.siteOverride : pg.pageOverride;

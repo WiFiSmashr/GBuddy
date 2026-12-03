@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Hover preview test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; } .grid { display: flex; gap: 10px; }</style>
+</head>
+<body>
+  <h1>Hover preview test</h1>
+  <p>Runs the real content script on a fake listed adult site. <code>?case=preview</code>: a listing page where only a
+     thumbnail's hover preview plays (must not count as a video; the popup gets a "preview" note).
+     <code>?case=main</code>: a watch page whose main player plays next to a looping preview (main player must count).
+     Serve with test/serve.ps1. Takes ~4 s.</p>
+  <pre id="out">running…</pre>
+  <div id="main" hidden style="width:800px">
+    <div id="player" class="video-player"><video id="vmain" style="width:800px;height:450px;display:block;background:#000"></video></div>
+  </div>
+  <div class="grid">
+    <div class="phimage"><a href="/view_video?v=1"><img alt="" width="320" height="180"></a>
+      <div class="mediabook"><video id="vprev" muted loop playsinline style="width:320px;height:180px;display:block;background:#000"></video></div></div>
+  </div>
+  <script>
+    const testCase = new URLSearchParams(location.search).get("case") || "preview";
+    window.ticks = [];
+    window.skips = [];
+    window.chrome = { runtime: { sendMessage: async (m) => {
+      if (m.type === "classify") return { kind: "explicit", rule: "listed domain test", scrollKind: "site", listedSite: true,
+        scroll: { multiplier: 0.5, activitySeconds: 30 }, tagLabels: [], siteTagSelectors: {}, ads: { hosts: [] }, previews: {} };
+      if (m.type === "tick") ticks.push(m);
+      if (m.type === "adSeen") skips.push(m);
+      return null;
+    } } };
+    const c = document.createElement("canvas"); c.width = 160; c.height = 90;
+    const ctx = c.getContext("2d"); let n = 0;
+    setInterval(() => { ctx.fillStyle = `hsl(${(n += 7) % 360},60%,50%)`; ctx.fillRect(0, 0, 160, 90); }, 50);
+    const play = (id) => { const v = document.getElementById(id); v.srcObject = c.captureStream(20); v.play(); };
+    play("vprev");
+    if (testCase === "main") { document.getElementById("main").hidden = false; play("vmain"); }
+  </script>
+  <script src="../extension/lib/core.js"></script>
+  <script src="../extension/content.js"></script>
+  <script>
+    (async () => {
+      await new Promise((r) => setTimeout(r, 3500));
+      const video = ticks.filter((t) => !t.scroll);
+      const browse = ticks.filter((t) => t.scroll);
+      const previewSkips = skips.filter((s) => s.kind === "preview");
+      const res = { case: testCase, videoTicks: video.length, browsingTicks: browse.length, previewSkip: (previewSkips[0] || {}).reason };
+      const pass = testCase === "preview"
+        ? video.length === 0 && previewSkips.length >= 1 && browse.length >= 1
+        : video.length >= 2;
+      document.getElementById("out").textContent = (pass ? "PASS " : "FAIL ") + JSON.stringify(res);
+      document.title = (pass ? "PASS " : "FAIL ") + testCase;
+    })();
+  </script>
+</body>
+</html>

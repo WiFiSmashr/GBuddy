@@ -111,12 +111,12 @@
     return { from: prev, to: now };
   }
 
-  // Tell the popup an ad was skipped (at most every 2 s).
+  // Tell the popup an ad or hover preview was skipped (at most every 2 s).
   let lastAdReport = 0;
-  function reportAd(reason) {
+  function reportAd(reason, kind) {
     if (Date.now() - lastAdReport < 2000) return;
     lastAdReport = Date.now();
-    send({ type: "adSeen", reason });
+    send({ type: "adSeen", reason, kind: kind || "ad" });
   }
 
   // ---------- Browsing credit: all adult pages without a video playing ----------
@@ -387,6 +387,16 @@
   // ---------- Page readers (X, Discord) ----------
   // Small scripts in the X and Discord pages (page/*-reader.js) read data only
   // the page can see and post it here.
+  // GIF-site clip data from page/gif-reader.js: clip name/id -> { hasAudio, duration }
+  const gifMeta = new Map();
+  function gifMetaFor(video) {
+    const byFile = GB.gifClipName(video.currentSrc || video.src);
+    if (byFile && gifMeta.has(byFile)) return gifMeta.get(byFile);
+    const byPage = GB.gifClipIdFromUrl(location.href);
+    if (byPage && gifMeta.has(byPage)) return gifMeta.get(byPage);
+    return null;
+  }
+
   // platform -> Map(post id -> true (flagged) | [label words from the site's data])
   const postFlags = new Map();
   const discordNames = new Map(); // channel id -> name
@@ -395,6 +405,21 @@
     const d = e.data;
     if (d.source === "gbuddy-x-reader" && d.type === "tweets" && Array.isArray(d.adult)) {
       rememberFlag("x", d.adult.map(String).filter((id) => /^\d+$/.test(id)), true);
+    }
+    // GIF-site reader: { clips: [{ id, hasAudio, duration, names }] }
+    if (d.source === "gbuddy-gif-reader" && d.type === "clips" && Array.isArray(d.clips)) {
+      for (const c of d.clips.slice(0, 500)) {
+        if (!c || typeof c.id !== "string") continue;
+        const meta = {
+          hasAudio: typeof c.hasAudio === "boolean" ? c.hasAudio : null,
+          duration: typeof c.duration === "number" ? c.duration : null,
+        };
+        gifMeta.set(c.id.toLowerCase(), meta);
+        for (const n of Array.isArray(c.names) ? c.names : []) {
+          const key = GB.gifClipName("/" + n + ".mp4");
+          if (key) gifMeta.set(key, meta);
+        }
+      }
     }
     // Bluesky / Tumblr readers: { platform, flags: { postId: [label words] } }
     if (d.source === "gbuddy-post-reader" && d.type === "flags" && /^(bluesky|tumblr)$/.test(d.platform) && d.flags) {
@@ -444,10 +469,17 @@
     if (config.kind === "none") return;
     // A GIF site's player embedded in another page: only its real videos count
     // (full rate); its GIFs are covered by the page's own scroll credit.
-    if (config.kind === "gifEmbed") return void gifVideoTick(playing);
+    // A GIF site's player embedded in another page (e.g. a Reddit crosspost):
+    // its real videos count fully; a playing GIF counts at the GIF rate (0.5x)
+    // with no other input needed.
+    if (config.kind === "gifEmbed") {
+      if (!gifVideoTick(playing)) gifPlayingTick(playing);
+      return;
+    }
     if (config.kind === "comic") {
-      // On a GIF site, a real video counts at the full rate; GIFs and browsing at the scroll rate.
-      if (config.scrollKind === "gif" && gifVideoTick(playing)) return;
+      // On a GIF site: a real video counts at the full rate; a playing GIF at
+      // the GIF rate without input; otherwise browsing while active.
+      if (config.scrollKind === "gif" && (gifVideoTick(playing) || gifPlayingTick(playing))) return;
       return scrollTick();
     }
     if (videoTick(playing)) return; // a real video counts at the full rate
@@ -464,7 +496,7 @@
         reportAd(adReason);
         continue;
       }
-      const why = GB.gifClipIsVideo(v, config.videoRule);
+      const why = GB.gifClipIsVideo(v, config.videoRule, gifMetaFor(v));
       if (!why) continue; // a GIF: scroll rate only
       const videoKey = GB.videoKeyFor(location.href, v.currentSrc || v.src, v.duration);
       send({
@@ -485,6 +517,31 @@
     return false;
   }
 
+  // GIF sites: a playing GIF (silent short loop, not an ad) counts at the GIF
+  // rate every second it plays, like watching, so no scroll/input is needed.
+  // Returns true if sent.
+  function gifPlayingTick(playing) {
+    for (const { v } of playing) {
+      if (GB.videoAdReason(v, location.href, { ads: config.ads })) continue;
+      if (GB.gifClipIsVideo(v, config.videoRule, gifMetaFor(v))) continue; // real videos are handled by gifVideoTick
+      const r = v.getBoundingClientRect();
+      if (!r.width || !r.height) continue; // not actually shown
+      const videoKey = GB.videoKeyFor(location.href, v.currentSrc || v.src, v.duration);
+      send({
+        type: "tick",
+        gifPlaying: true,
+        scrollKind: "gif",
+        videoKey: "gif:" + videoKey,
+        title: pageTitle(),
+        tags: pageTags(),
+        url: location.href,
+        match: config.rule + " · GIF playing",
+      });
+      return true;
+    }
+    return false;
+  }
+
   // One tick for the first real (non-ad) playing video. Returns true if sent.
   function videoTick(playing) {
     for (const { v, pos } of playing) {
@@ -493,6 +550,17 @@
       if (adReason) {
         reportAd(adReason);
         continue;
+      }
+      // Hover previews on adult sites' listing pages aren't watching a video:
+      // skip them (the time still counts as browsing if you're active).
+      // Only on sites from the rules list's adult-site groups: not on social
+      // sites (feeds autoplay muted videos) or sites marked by hand.
+      if (config.listedSite) {
+        const previewReason = GB.videoPreviewReason(v, location.href, { previews: config.previews });
+        if (previewReason) {
+          reportAd(previewReason, "preview");
+          continue;
+        }
       }
       // Playback position, used only when advanced stats are on.
       const position = config.advanced

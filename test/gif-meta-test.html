@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>GIF-site clip data test</title>
+  <style>body { font: 14px system-ui, sans-serif; margin: 20px; }</style>
+</head>
+<body>
+  <h1>GIF-site clip data test</h1>
+  <p>Runs the real GIF-site reader and content script as an embedded player at <code>/ifr/&lt;clip&gt;</code>, playing
+     a <b>muted</b> clip that decodes no sound. The reader must pick up a made-up clip-data reply through its fetch hook.
+     <code>?clip=sound</code>: the data says it has sound, so it must count as a video from the start.
+     <code>?clip=silent</code>: the data says silent and short, so it's a GIF (GIF rate). Serve with test/serve.ps1. Takes ~4 s.</p>
+  <pre id="out">running…</pre>
+  <video id="v" muted playsinline style="width:320px;height:180px;display:block;background:#000"></video>
+  <script>
+    const clip = new URLSearchParams(location.search).get("clip") || "sound";
+    history.replaceState(null, "", "/ifr/" + (clip === "sound" ? "soundclipname" : "silentclipname") + location.search);
+    window.ticks = [];
+    window.chrome = { runtime: { sendMessage: async (m) => {
+      if (m.type === "classify") return { kind: "gifEmbed", rule: "GIF site embed",
+        videoRule: { audioMeansVideo: true, minSeconds: 60 }, ads: { hosts: [] }, tagLabels: [], siteTagSelectors: {} };
+      if (m.type === "tick") ticks.push(m);
+      return null;
+    } } };
+  </script>
+  <script src="/extension/page/gif-reader.js"></script>
+  <script>
+    fetch("/test/v2/gifs/clips.json"); // the player loads its clip data
+    const c = document.createElement("canvas"); c.width = 160; c.height = 90;
+    const ctx = c.getContext("2d"); let n = 0;
+    setInterval(() => { ctx.fillStyle = `hsl(${(n += 7) % 360},60%,50%)`; ctx.fillRect(0, 0, 160, 90); }, 50);
+    const v = document.getElementById("v");
+    v.srcObject = c.captureStream(20); // muted stream: never decodes sound
+    v.play();
+  </script>
+  <script src="/extension/lib/core.js"></script>
+  <script src="/extension/content.js"></script>
+  <script>
+    (async () => {
+      await new Promise((r) => setTimeout(r, 3500));
+      const video = ticks.filter((t) => t.gifVideo);
+      const gif = ticks.filter((t) => t.gifPlaying);
+      const res = { clip, videoTicks: video.length, gifTicks: gif.length, match: (ticks[0] || {}).match };
+      const pass = clip === "sound"
+        ? video.length >= 2 && gif.length === 0 && /site data/.test(res.match || "")
+        : gif.length >= 2 && video.length === 0;
+      document.getElementById("out").textContent = (pass ? "PASS " : "FAIL ") + JSON.stringify(res);
+      document.title = (pass ? "PASS " : "FAIL ") + clip;
+    })();
+  </script>
+</body>
+</html>

@@ -47,6 +47,21 @@ streak and event bonuses, content rate, total multiplier, daily cap left). When 
 earning, it says why (no session, the last refused reason for this tab, or nothing playing or
 scrolling). Kept in memory only.
 
+### Hover previews never count as videos
+
+On listed adult sites, the short clip that plays when you hover a thumbnail is not a video. It
+earns no video credit (the time still counts as browsing if you're active), and the popup shows
+"⏭️ Hover preview playing". A playing video is a preview if:
+
+- it or a nearby container is **named like a thumbnail** (`preview`, `thumb`, `thumbnail`,
+  `mediabook`, `teaser`, `hover`, ...); or
+- it's **small, muted, without controls, and looping or 30 s or shorter**.
+
+Being inside a link is deliberately not a sign on its own: embedded posts such as Reddit
+crossposts sit inside links too. Settings are in `previews` in the rules file. This only applies to
+sites on the rules list's adult-site groups, not to Reddit, X, Bluesky, Tumblr, Discord, GIF sites
+(whose feeds autoplay muted videos) or sites marked by hand in Fix detection.
+
 ### Ads never count
 
 A playing video is skipped (and the popup shows "🚫 Ad playing, not counted") when:
@@ -84,12 +99,20 @@ To add another comic site, add its domain to `comics.domains`.
 
 Sites in `gifs.domains` host both GIFs and real videos:
 
-- **GIFs** count **exactly like comic sites**: 0.5x, only while scrolling within the last 30 s.
+- **A playing GIF** counts at **0.5x every second it plays and is shown**, with no scrolling or
+  other input needed (watching counts). Browsing the site with no clip playing counts at 0.5x
+  while you're active.
 - **Videos** count at the **full video rate** while they play. A clip is a video if it **has a sound
   track** or is **at least 60 s long** (`gifs.videoRule`: `audioMeansVideo`, `minSeconds`).
-- When a GIF site's player is **embedded** in a counted page (e.g. an NSFW subreddit), its videos
-  count at the full rate; its GIFs earn nothing on their own, since the page's scroll credit
-  already covers them.
+- The same applies when a GIF site's player is **embedded** in a counted page, such as a crosspost
+  on an NSFW subreddit: a playing GIF earns 0.5x, a video the full rate. Embeds on pages that don't
+  count (e.g. a subreddit that isn't NSFW) earn nothing.
+- **How "has sound" is decided:** first from the **GIF site's own clip data** (`hasAudio` and
+  `duration`, read by `page/gif-reader.js` from the data the player already loads, including in
+  embedded players), so a muted clip with sound counts as a video from its first second. That field
+  isn't publicly documented; if it's missing, GBuddy falls back to whether Chrome has decoded any
+  sound, which only happens once the clip is unmuted. The Debug panel / rule line shows
+  "(site data)" when the site's data decided.
 - GIF-site GIFs add to session time, XP and tags but not the 📖 count; GIF-site videos count as videos.
 
 ### X (Twitter)
@@ -221,6 +244,8 @@ This also lets you test the whole loop on any video site before the real lists e
 | `test/gif-video-test.html` | GIF vs video on a GIF site or its embedded player (`?where=site|embed&clip=gif|video`) |
 | `test/reddit-check-test.html` | The subreddit NSFW check with Reddit's reply faked (`?case=json`, `page`, `redirect`, `fail`) |
 | `test/reddit-flow-test.html` | Runs the real content script on a fake NSFW subreddit: video at full rate, then scrolling |
+| `test/gif-meta-test.html` | Muted embedded GIF-site clip decided by the site's own clip data (`?clip=sound|silent`) |
+| `test/preview-test.html` | Hover preview on a listing page (`?case=preview`) vs a main player (`?case=main`) |
 | `test/ad-flow-test.html` | Runs the real content script on a fake player with a pre-roll ad, then content |
 
 ### Rules file format

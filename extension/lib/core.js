@@ -223,7 +223,7 @@
     }
 
     for (const d of flattenDomains(rules.domains)) {
-      if (hostMatches(host, d)) return explicit("listed domain " + d);
+      if (hostMatches(host, d)) return Object.assign(explicit("listed domain " + d), { listedSite: true });
     }
 
     const platforms = rules.platforms || {};
@@ -479,6 +479,7 @@
   function nameWords(s) {
     return String(s || "")
       .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/([a-zA-Z])([0-9])/g, "$1 $2") // "thumb12" -> thumb, 12
       .toLowerCase()
       .split(/[^a-z0-9]+/)
       .filter(Boolean);
@@ -585,6 +586,42 @@
     return null;
   }
 
+  // ---------- Hover previews ----------
+  // Listing pages on adult sites play a short muted clip when you hover a
+  // thumbnail. That's not watching a video, so it never earns video credit.
+  // Returns the reason it looks like a preview, or null for a real player.
+  // Settings: rules.previews { nameWords, maxWidth, maxSeconds }.
+  const DEFAULT_PREVIEWS = {
+    nameWords: ["preview", "previews", "thumb", "thumbs", "thumbnail", "thumbnails", "mediabook", "teaser", "hover"],
+    maxWidth: 480,
+    maxSeconds: 30,
+  };
+
+  function videoPreviewReason(video, pageUrl, rules) {
+    const s = Object.assign({}, DEFAULT_PREVIEWS, (rules && rules.previews) || {});
+    // (Being inside a link to another page is deliberately NOT a preview sign:
+    // embedded posts such as Reddit crossposts sit inside links too.)
+
+    // 1. The video or its nearby containers are named like a thumbnail preview.
+    const words = new Set(s.nameWords.map((w) => w.toLowerCase()));
+    let el = video;
+    for (let i = 0; el && i < 8; i++, el = composedParent(el)) {
+      const cls = typeof el.className === "string" ? el.className : el.getAttribute && el.getAttribute("class");
+      for (const w of nameWords(cls).concat(nameWords(el.id))) {
+        if (words.has(w)) return "thumbnail preview (" + w + ")";
+      }
+    }
+
+    // 2. Small, muted, no controls, and looping or short: a preview clip.
+    const width = video.getBoundingClientRect ? video.getBoundingClientRect().width : 0;
+    const d = video.duration;
+    const shortOrLoop = video.loop || (Number.isFinite(d) && d > 0 && d <= s.maxSeconds);
+    if (video.muted && !video.controls && width > 0 && width < s.maxWidth && shortOrLoop) {
+      return "small muted " + (video.loop ? "looping" : "short") + " clip";
+    }
+    return null;
+  }
+
   // ---------- GIF sites: GIF or video? ----------
   // GIF sites host both short silent loops ("GIFs", scroll rate) and real
   // videos (full rate). A clip counts as a video if it has a sound track, or
@@ -598,12 +635,35 @@
   }
 
   // Returns the reason it's a video ("has sound", "60 s or longer"), or null for a GIF.
-  function gifClipIsVideo(video, rule) {
+  // `meta` is the clip's data from the GIF site itself ({ hasAudio, duration }),
+  // read by page/gif-reader.js. It's trusted first, because a muted clip may
+  // never decode any sound (and the site may play a silent copy until unmuted);
+  // the browser's decoded-sound check is only the fallback.
+  function gifClipIsVideo(video, rule, meta) {
     rule = Object.assign({}, DEFAULT_GIF_VIDEO_RULE, rule || {});
-    if (rule.audioMeansVideo && hasAudioTrack(video)) return "has sound";
+    if (meta && rule.audioMeansVideo && meta.hasAudio === true) return "has sound (site data)";
+    if (meta && rule.minSeconds && meta.duration && meta.duration >= rule.minSeconds) {
+      return rule.minSeconds + " s or longer (site data)";
+    }
+    // Site data says no sound: don't second-guess it with the decoded-sound check.
+    if (rule.audioMeansVideo && (!meta || meta.hasAudio !== false) && hasAudioTrack(video)) return "has sound";
+    if (meta && meta.duration) return null; // site data gave the length, and it's short
     const d = video.duration;
     if (rule.minSeconds && d && d >= rule.minSeconds) return rule.minSeconds + " s or longer";
     return null;
+  }
+
+  // Which clip a GIF-site video is: its file name without extension and
+  // variant suffix ("SomeClipName-silent.mp4" -> "someclipname"), or failing
+  // that the clip id in the page address (embedded players: /ifr/<id>,
+  // watch pages: /watch/<id>).
+  function gifClipName(src) {
+    const m = String(src || "").match(/\/([^/?#]+?)(?:-(?:silent|mobile|large|small|sd|hd|poster|thumbnail))?\.(?:mp4|webm|m3u8)(?:[?#]|$)/i);
+    return m ? m[1].toLowerCase() : null;
+  }
+  function gifClipIdFromUrl(url) {
+    const m = String(url || "").match(/\/(?:ifr|watch)\/([a-z0-9]+)/i);
+    return m ? m[1].toLowerCase() : null;
   }
 
   // ---------- Reading tags from a page (DOM) ----------
@@ -869,6 +929,9 @@
     closestComposed,
     findVideos,
     gifClipIsVideo,
+    gifClipName,
+    gifClipIdFromUrl,
+    videoPreviewReason,
     hasAdName,
     videoAdReason,
     extractLabeledTags,
