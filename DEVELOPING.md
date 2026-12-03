@@ -290,6 +290,10 @@ The popup has two tabs: **Goon** (everything above) and **🏆 Leaderboards**:
   (comma-separated) get `dev: true` on their rows and in `me`, and the popup shows a purple
   animated name (`.dev-tag`) in place of any medal color. An ID alone gives no access to an
   account. To add or remove a developer, edit `DEV_IDS` and deploy.
+- **Level curve:** reaching level *L* takes `LEVEL_XP_SCALE × (L − 1)²` XP in total
+  (`LEVEL_XP_SCALE = 27` in `core.js`; the server uses the same `levelForXp`). Level 50 is
+  64,827 XP: 180 h of video with no streak bonus, or about 92 days at 1 h a day with a streak.
+  Levels are worked out from XP, so changing the scale moves everyone's level but not their XP.
 - **Level titles:** `levelTitle(level)` in `core.js` (50 titles, emoji per 5 levels; the README
   lists them all). Shown on the Goon tab and on Level board rows.
 - **⏳ Session:** the longest single session, by counted time, with its title (💨 Speedrun ...

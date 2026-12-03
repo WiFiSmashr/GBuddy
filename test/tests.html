@@ -48,9 +48,9 @@
 
     // Levels
     t("level 1 at 0 XP", () => eq(GB.levelForXp(0), 1));
-    t("level 2 at 50 XP", () => eq([GB.levelForXp(49), GB.levelForXp(50)], [1, 2]));
-    t("level 10 at 4,050 XP", () => eq([GB.levelForXp(4049), GB.levelForXp(4050)], [9, 10]));
-    t("level 50 at 120,050 XP", () => eq(GB.levelForXp(120050), 50));
+    t("level 2 at 27 XP", () => eq([GB.levelForXp(26), GB.levelForXp(27)], [1, 2]));
+    t("level 10 at 2,187 XP", () => eq([GB.levelForXp(2186), GB.levelForXp(2187)], [9, 10]));
+    t("level 50 at 64,827 XP", () => eq([GB.levelForXp(64826), GB.levelForXp(64827)], [49, 50]));
     t("xpForLevel inverts levelForXp", () => { for (let l = 1; l < 80; l++) eq(GB.levelForXp(GB.xpForLevel(l)), l); });
 
     // Days and streaks

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "GBuddy",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Turns explicit watch time into XP, levels, streaks and leaderboard spots. Only seconds watched are sent, never sites or titles.",
   "permissions": ["storage", "unlimitedStorage", "alarms", "tabs", "clipboardWrite"],
   "host_permissions": ["http://*/*", "https://*/*"],

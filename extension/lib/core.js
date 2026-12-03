@@ -13,12 +13,17 @@
   const STREAK_MULTIPLIERS = [1, 1, 1.1, 1.2, 1.4, 1.6, 1.8, 2];
   const SESSION_IDLE_MS = 15 * 60 * 1000;
 
+  // Reaching level L takes LEVEL_XP_SCALE * (L - 1)^2 XP in total. With 27, level 50
+  // (64,827 XP) is 180 h of video with no streak bonus, or about 3 months (92 days)
+  // at 1 h a day with a streak.
+  const LEVEL_XP_SCALE = 27;
+
   function levelForXp(xp) {
-    return Math.floor(Math.sqrt(Math.max(0, xp) / 50)) + 1;
+    return Math.floor(Math.sqrt(Math.max(0, xp) / LEVEL_XP_SCALE)) + 1;
   }
 
   function xpForLevel(level) {
-    return 50 * Math.pow(Math.max(1, level) - 1, 2);
+    return LEVEL_XP_SCALE * Math.pow(Math.max(1, level) - 1, 2);
   }
 
   // Level titles: one per level from 1 to 50, a fantasy quest. The emoji
@@ -937,6 +942,7 @@
     STREAK_MULTIPLIERS,
     SESSION_IDLE_MS,
     levelForXp,
+    LEVEL_XP_SCALE,
     xpForLevel,
     levelProgress,
     dayKey,

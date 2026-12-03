@@ -12,7 +12,7 @@
       const fake = {
         // #new: the age gate; after it, the name step.
         profile: { xp: 5230, displayName: "TestUser", ageConfirmed: location.hash !== "#new" },
-        progress: { level: 11, floor: 5000, next: 6050, fraction: 0.22 },
+        progress: { level: 14, floor: 4563, next: 5292, fraction: 0.91 },
         today: { seconds: 2900, xp: 310 },
         streak: 3, multiplier: 1.2,
         session: { startedAt: now - 600000, lastPlaybackAt: now - 5000, seconds: 540, xp: 62, videoCount: 3, comicCount: 1,
@@ -55,7 +55,7 @@
         sentMessages.push(m);
         if (m.type === "leaderboard") {
           const names = ["NightOwl", "Anonymous", "TestUser", "Sir Clicksalot", "Anonymous", "quiet_one", "Marathoner", "Anonymous"];
-          const rows = names.map((name, i) => ({ rank: i + 1, name, xp: 90000 / (i + 1), level: Math.floor(Math.sqrt(90000 / (i + 1) / 50)) + 1,
+          const rows = names.map((name, i) => ({ rank: i + 1, name, xp: 90000 / (i + 1), level: Math.floor(Math.sqrt(90000 / (i + 1) / 27)) + 1,
             seconds: (m.board === "time" ? 400000 : 250000) / (i + 1.3),
             streak: Math.max(1, 40 - i * 5), bestStreak: Math.max(2, 120 - i * 13),
             bestSession: [30000, 15000, 9000, 4000, 2400, 1200, 400, 200][i], weekSession: [12000, 7000, 5000, 3000, 1500, 900, 250, 100][i],
